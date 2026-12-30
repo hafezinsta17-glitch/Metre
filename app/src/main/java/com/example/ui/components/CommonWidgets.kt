@@ -25,35 +25,53 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.MonoMetricStyle
 import java.util.Locale
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 @Composable
@@ -167,6 +185,8 @@ fun IntStepperRow(
     testTagPrefix: String,
     onValueChange: (Int) -> Unit,
 ) {
+    var showEditDialog by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -176,7 +196,11 @@ fun IntStepperRow(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { showEditDialog = true }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
         )
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -197,13 +221,29 @@ fun IntStepperRow(
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { showEditDialog = true }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("${testTagPrefix}_value_edit"),
                 ) {
-                    LtrMonoText(
-                        text = value.toString(),
-                        style = MonoMetricStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        LtrMonoText(
+                            text = value.toString(),
+                            style = MonoMetricStyle,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "ورود دستی $label",
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
                     if (unit.isNotBlank()) {
                         Text(
                             text = unit,
@@ -226,6 +266,25 @@ fun IntStepperRow(
             }
         }
     }
+
+    if (showEditDialog) {
+        ManualNumberInputDialog(
+            label = label,
+            unit = unit,
+            initialText = value.toString(),
+            rangeHint = "محدوده مجاز: $minValue تا $maxValue${if (unit.isNotBlank()) " $unit" else ""}",
+            allowDecimal = false,
+            testTagPrefix = testTagPrefix,
+            onDismiss = { showEditDialog = false },
+            onParseAndValidate = { normalized ->
+                val parsed = normalized.toIntOrNull()
+                    ?: return@ManualNumberInputDialog "لطفاً یک عدد صحیح معتبر وارد کنید"
+                onValueChange(parsed.coerceIn(minValue, maxValue))
+                showEditDialog = false
+                null
+            },
+        )
+    }
 }
 
 @Composable
@@ -240,11 +299,15 @@ fun DoubleStepperRow(
     testTagPrefix: String,
     onValueChange: (Double) -> Unit,
 ) {
+    var showEditDialog by remember { mutableStateOf(false) }
+
     val formatted = if (decimals == 0) {
         String.format(Locale.US, "%.0f", value)
     } else {
         String.format(Locale.US, "%.${decimals}f", value)
     }
+    val minFmt = if (decimals == 0) String.format(Locale.US, "%.0f", minValue) else String.format(Locale.US, "%.${decimals}f", minValue)
+    val maxFmt = if (decimals == 0) String.format(Locale.US, "%.0f", maxValue) else String.format(Locale.US, "%.${decimals}f", maxValue)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -255,7 +318,11 @@ fun DoubleStepperRow(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { showEditDialog = true }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
         )
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -279,13 +346,29 @@ fun DoubleStepperRow(
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { showEditDialog = true }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("${testTagPrefix}_value_edit"),
                 ) {
-                    LtrMonoText(
-                        text = formatted,
-                        style = MonoMetricStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        LtrMonoText(
+                            text = formatted,
+                            style = MonoMetricStyle,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "ورود دستی $label",
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
                     Text(
                         text = unit,
                         style = MaterialTheme.typography.labelSmall,
@@ -309,6 +392,125 @@ fun DoubleStepperRow(
             }
         }
     }
+
+    if (showEditDialog) {
+        ManualNumberInputDialog(
+            label = label,
+            unit = unit,
+            initialText = formatted,
+            rangeHint = "محدوده مجاز: $minFmt تا $maxFmt${if (unit.isNotBlank()) " $unit" else ""}",
+            allowDecimal = true,
+            testTagPrefix = testTagPrefix,
+            onDismiss = { showEditDialog = false },
+            onParseAndValidate = { normalized ->
+                val parsed = normalized.toDoubleOrNull()
+                    ?: return@ManualNumberInputDialog "لطفاً یک عدد معتبر وارد کنید"
+                val clamped = parsed.coerceIn(minValue, maxValue)
+                val factor = 10.0.pow(decimals.coerceAtLeast(2))
+                val rounded = (clamped * factor).roundToInt() / factor
+                onValueChange(rounded.coerceIn(minValue, maxValue))
+                showEditDialog = false
+                null
+            },
+        )
+    }
+}
+
+@Composable
+private fun ManualNumberInputDialog(
+    label: String,
+    unit: String,
+    initialText: String,
+    rangeHint: String,
+    allowDecimal: Boolean,
+    testTagPrefix: String,
+    onDismiss: () -> Unit,
+    onParseAndValidate: (normalized: String) -> String?,
+) {
+    var fieldValue by remember(initialText) {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialText,
+                selection = TextRange(0, initialText.length),
+            )
+        )
+    }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    fun submit() {
+        val normalized = normalizeNumericInput(fieldValue.text)
+        errorText = onParseAndValidate(normalized)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = fieldValue,
+                    onValueChange = { next ->
+                        fieldValue = next
+                        errorText = null
+                    },
+                    label = {
+                        Text(if (unit.isNotBlank()) "مقدار جدید ($unit)" else "مقدار جدید")
+                    },
+                    isError = errorText != null,
+                    supportingText = {
+                        Text(errorText ?: rangeHint)
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (allowDecimal) KeyboardType.Decimal else KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("${testTagPrefix}_manual_input"),
+                    shape = MaterialTheme.shapes.medium,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = ::submit,
+                modifier = Modifier.testTag("${testTagPrefix}_manual_confirm"),
+            ) {
+                Text("تأیید")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف")
+            }
+        },
+    )
+}
+
+private fun normalizeNumericInput(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    for (ch in raw.trim()) {
+        when (ch) {
+            in '۰'..'۹' -> sb.append((ch - '۰' + '0'.code).toChar())
+            in '٠'..'٩' -> sb.append((ch - '٠' + '0'.code).toChar())
+            '٫', '/', ',', '،' -> sb.append('.')
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString()
 }
 
 @Composable

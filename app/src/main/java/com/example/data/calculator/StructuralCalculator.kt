@@ -333,7 +333,11 @@ object StructuralCalculator {
         // ============================================================
         // 4. SLAB / ROOF (سقف)
         // ============================================================
-        val floorAreaM2 = params.planWidthM * params.planLengthM
+        val floorAreaM2 = if (params.customAreaPerFloorM2 > 1.0) {
+            params.customAreaPerFloorM2
+        } else {
+            params.planWidthM * params.planLengthM
+        }
         val totalBuiltAreaM2 = round2(floorAreaM2 * floors)
         val slabSteelTotalKg = round2(totalBuiltAreaM2 * slabType.rebarKgPerM2)
         val slabBarD = if (slabType.needsSoffitFormwork) 12 else 8

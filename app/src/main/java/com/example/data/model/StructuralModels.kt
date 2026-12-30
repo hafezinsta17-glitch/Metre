@@ -104,6 +104,10 @@ data class CadPlanData(
     val detectedColumnCount: Int = 0,
     val planWidthM: Double = 0.0,
     val planLengthM: Double = 0.0,
+    val detectedAreaM2: Double = 0.0,
+    val detectedBaysX: Int = 0,
+    val detectedBaysY: Int = 0,
+    val areaSourceNote: String = "",
     val beamTotalLengthM: Double = 0.0,
     val lines: List<CadLine> = emptyList(),
     val columns: List<CadColumnPoint> = emptyList(),
@@ -120,6 +124,7 @@ data class StructuralParams(
     // Plan & General
     val planWidthM: Double = 10.0,
     val planLengthM: Double = 15.0,
+    val customAreaPerFloorM2: Double = 0.0, // >0 overrides W*L for non-rectangular DXF polygons
     val baysX: Int = 3,
     val baysY: Int = 4,
     val floors: Int = 1,

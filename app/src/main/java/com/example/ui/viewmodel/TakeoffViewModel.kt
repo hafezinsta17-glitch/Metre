@@ -321,6 +321,7 @@ class TakeoffViewModel(
                     projectName = "ساختمان نمونه ۱۰×۱۵",
                     planWidthM = 10.0,
                     planLengthM = 15.0,
+                    customAreaPerFloorM2 = 0.0,
                     baysX = 2,
                     baysY = 3,
                     floors = 1,
@@ -430,10 +431,19 @@ class TakeoffViewModel(
 
     private fun applyParsedDefaults(current: StructuralParams, parsed: CadPlanData): StructuralParams {
         return if (parsed.kind == CadFileKind.DXF_PARSED) {
+            val nextW = if (parsed.planWidthM > 1.0) parsed.planWidthM else current.planWidthM
+            val nextL = if (parsed.planLengthM > 1.0) parsed.planLengthM else current.planLengthM
+            val rectArea = nextW * nextL
+            val useExactPolyArea = parsed.detectedAreaM2 > 10.0 &&
+                rectArea > 0.0 &&
+                kotlin.math.abs(parsed.detectedAreaM2 - rectArea) / rectArea > 0.03
             current.copy(
                 projectName = parsed.fileName.substringBeforeLast(".").ifBlank { current.projectName },
-                planWidthM = if (parsed.planWidthM > 1.0) parsed.planWidthM else current.planWidthM,
-                planLengthM = if (parsed.planLengthM > 1.0) parsed.planLengthM else current.planLengthM,
+                planWidthM = nextW,
+                planLengthM = nextL,
+                customAreaPerFloorM2 = if (useExactPolyArea) parsed.detectedAreaM2 else 0.0,
+                baysX = if (parsed.detectedBaysX in 1..10) parsed.detectedBaysX else current.baysX,
+                baysY = if (parsed.detectedBaysY in 1..12) parsed.detectedBaysY else current.baysY,
                 columnCount = if (parsed.detectedColumnCount > 0) parsed.detectedColumnCount else current.columnCount,
                 customBeamLengthPerFloorM = if (parsed.beamTotalLengthM > 2.0) parsed.beamTotalLengthM else 0.0,
             )

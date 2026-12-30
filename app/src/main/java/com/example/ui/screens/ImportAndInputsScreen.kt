@@ -322,15 +322,17 @@ fun ImportAndInputsScreen(
                                     } else if (cad.kind == CadFileKind.DXF_PARSED || cad.kind == CadFileKind.SAMPLE_DXF) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                             LtrMonoText(
-                                                text = "Entities: ${cad.entityCount}",
-                                                style = MonoLabelStyle,
-                                                color = badgeColor,
-                                            )
-                                            LtrMonoText(
                                                 text = "Cols: ${cad.detectedColumnCount}",
                                                 style = MonoLabelStyle,
                                                 color = badgeColor,
                                             )
+                                            if (cad.detectedAreaM2 > 0.0) {
+                                                LtrMonoText(
+                                                    text = "Area: ${String.format(Locale.US, "%.1f", cad.detectedAreaM2)} m²",
+                                                    style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
+                                                    color = badgeColor,
+                                                )
+                                            }
                                             Text(
                                                 text = cad.detectedUnit,
                                                 style = MaterialTheme.typography.labelSmall,
@@ -448,7 +450,7 @@ fun ImportAndInputsScreen(
                         maxValue = 60.0,
                         step = 0.1,
                         testTagPrefix = "plan_width",
-                        onValueChange = { v -> onUpdateParams { it.copy(planWidthM = v, customBeamLengthPerFloorM = 0.0) } },
+                        onValueChange = { v -> onUpdateParams { it.copy(planWidthM = v, customAreaPerFloorM2 = 0.0, customBeamLengthPerFloorM = 0.0) } },
                     )
                     DoubleStepperRow(
                         label = "طول پلان (محور Y)",
@@ -458,8 +460,34 @@ fun ImportAndInputsScreen(
                         maxValue = 80.0,
                         step = 0.1,
                         testTagPrefix = "plan_length",
-                        onValueChange = { v -> onUpdateParams { it.copy(planLengthM = v, customBeamLengthPerFloorM = 0.0) } },
+                        onValueChange = { v -> onUpdateParams { it.copy(planLengthM = v, customAreaPerFloorM2 = 0.0, customBeamLengthPerFloorM = 0.0) } },
                     )
+                    if (params.customAreaPerFloorM2 > 1.0) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "مساحت دقیق چندضلعی DXF: ${String.format(Locale.US, "%.1f", params.customAreaPerFloorM2)} m² (برای بازگشت به مستطیل، طول یا عرض را ویرایش کنید)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
                     IntStepperRow(
                         label = "تعداد دهانه در عرض (X)",
                         value = params.baysX,
