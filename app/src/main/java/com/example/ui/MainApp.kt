@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -85,6 +86,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.export.PdfPrintHelper
 import com.example.ui.screens.AboutDeveloperScreen
 import com.example.ui.screens.ConcreteFormworkScreen
 import com.example.ui.screens.CostEstimateScreen
@@ -152,6 +154,15 @@ fun MainApp(viewModel: TakeoffViewModel) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(shareIntent, "اشتراک‌گذاری گزارش PDF"))
+    }
+
+    fun launchPdfPrint(pdfFile: File) {
+        val jobTitle = if (state.exportCostReport) {
+            "چاپ برآورد هزینه - ${state.params.projectName}"
+        } else {
+            "چاپ متره سازه - ${state.params.projectName}"
+        }
+        PdfPrintHelper.printPdfFile(context, pdfFile, jobTitle)
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -317,6 +328,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                                             openCadLauncher.launch(arrayOf("*/*"))
                                         },
                                         onLoadSample = { viewModel.loadSamplePlan() },
+                                        onOverrideCadUnit = { scale -> viewModel.overrideCadUnit(scale) },
                                         onUpdateParams = { viewModel.updateParams(it) },
                                         onCalculateClick = { viewModel.calculateAndOpenListofer() },
                                         onSaveClick = { viewModel.setShowSaveDialog(true) },
@@ -385,6 +397,14 @@ fun MainApp(viewModel: TakeoffViewModel) {
                             onPdfReady = { pdfFile -> launchPdfShareSheet(pdfFile) },
                         )
                     },
+                    onPrintPdf = { projectName, clientName ->
+                        viewModel.exportPdf(
+                            context = context,
+                            projectName = projectName,
+                            clientName = clientName,
+                            onPdfReady = { pdfFile -> launchPdfPrint(pdfFile) },
+                        )
+                    },
                     onShareText = { projectName, clientName ->
                         viewModel.updateParams { it.copy(projectName = projectName, clientName = clientName) }
                         viewModel.setShowExportDialog(false)
@@ -450,6 +470,7 @@ private fun ExportPdfDialog(
     onOpenOfficeSettings: () -> Unit,
     onDismiss: () -> Unit,
     onExportPdf: (projectName: String, clientName: String) -> Unit,
+    onPrintPdf: (projectName: String, clientName: String) -> Unit,
     onShareText: (projectName: String, clientName: String) -> Unit,
 ) {
     var projectName by remember(initialProjectName) { mutableStateOf(initialProjectName) }
@@ -524,6 +545,20 @@ private fun ExportPdfDialog(
                             }
                         }
                     }
+                }
+
+                OutlinedButton(
+                    onClick = { onPrintPdf(projectName, clientName) },
+                    enabled = !isExporting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("export_print_pdf_button"),
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("چاپ مستقیم گزارش PDF")
                 }
 
                 OutlinedButton(

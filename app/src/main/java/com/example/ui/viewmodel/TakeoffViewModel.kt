@@ -103,6 +103,9 @@ class TakeoffViewModel(
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent = _toastEvent.asSharedFlow()
 
+    private var lastCadBytes: ByteArray? = null
+    private var lastCadFileName: String = ""
+
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab) }
     }
@@ -273,15 +276,28 @@ class TakeoffViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isParsingFile = true) }
             try {
-                val (fileName, sizeHint) = withContext(Dispatchers.IO) { queryFileMeta(context, uri) }
+                val (fileName, sizeHint, rawBytes) = withContext(Dispatchers.IO) {
+                    val (name, sz) = queryFileMeta(context, uri)
+                    val maxBytes = 8 * 1024 * 1024
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.readBytes().let { raw -> if (raw.size > maxBytes) raw.copyOf(maxBytes) else raw }
+                    } ?: ByteArray(0)
+                    Triple(name, sz, bytes)
+                }
+                if (rawBytes.isNotEmpty()) {
+                    lastCadBytes = rawBytes
+                    lastCadFileName = fileName
+                }
                 val parsed = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        CadPlanParser.parseStream(fileName, stream, sizeHint)
-                    } ?: CadPlanData(
-                        fileName = fileName,
-                        statusMessage = "امکان باز کردن فایل انتخاب‌شده وجود نداشت.",
-                        isWarning = true,
-                    )
+                    if (rawBytes.isNotEmpty()) {
+                        CadPlanParser.parseBytes(fileName, rawBytes, sizeHint)
+                    } else {
+                        CadPlanData(
+                            fileName = fileName,
+                            statusMessage = "امکان باز کردن فایل انتخاب‌شده وجود نداشت.",
+                            isWarning = true,
+                        )
+                    }
                 }
 
                 _uiState.update { state ->
@@ -294,7 +310,7 @@ class TakeoffViewModel(
                     )
                 }
                 _toastEvent.emit(
-                    if (parsed.kind == CadFileKind.DXF_PARSED) "فایل DXF با موفقیت استخراج شد"
+                    if (parsed.kind == CadFileKind.DXF_PARSED) "فایل DXF با ابعاد دقیق ${parsed.planWidthM}×${parsed.planLengthM} متر تحلیل شد"
                     else if (parsed.kind == CadFileKind.DWG_BINARY) "هدر فایل DWG خوانده شد؛ لطفاً ابعاد را تأیید کنید"
                     else "بررسی فایل انجام شد"
                 )
@@ -396,7 +412,35 @@ class TakeoffViewModel(
         }
     }
 
+    fun overrideCadUnit(scaleToMeters: Double) {
+        val bytes = lastCadBytes ?: return
+        val fileName = lastCadFileName.ifBlank { _uiState.value.cadPlan.fileName }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isParsingFile = true) }
+            val parsed = withContext(Dispatchers.IO) {
+                CadPlanParser.parseBytes(
+                    fileName = fileName,
+                    bytes = bytes,
+                    fileSizeHint = bytes.size.toLong(),
+                    forcedScaleToMeters = scaleToMeters,
+                )
+            }
+            _uiState.update { state ->
+                val nextParams = applyParsedDefaults(state.params, parsed)
+                state.copy(
+                    cadPlan = parsed,
+                    params = nextParams,
+                    result = StructuralCalculator.calculate(nextParams),
+                    isParsingFile = false,
+                )
+            }
+            _toastEvent.emit("ابعاد پلان بر اساس واحد انتخابی به‌روزرسانی شد")
+        }
+    }
+
     fun startNewProject() {
+        lastCadBytes = null
+        lastCadFileName = ""
         val fresh = StructuralParams()
         _uiState.update {
             it.copy(
@@ -433,15 +477,11 @@ class TakeoffViewModel(
         return if (parsed.kind == CadFileKind.DXF_PARSED) {
             val nextW = if (parsed.planWidthM > 1.0) parsed.planWidthM else current.planWidthM
             val nextL = if (parsed.planLengthM > 1.0) parsed.planLengthM else current.planLengthM
-            val rectArea = nextW * nextL
-            val useExactPolyArea = parsed.detectedAreaM2 > 10.0 &&
-                rectArea > 0.0 &&
-                kotlin.math.abs(parsed.detectedAreaM2 - rectArea) / rectArea > 0.03
             current.copy(
                 projectName = parsed.fileName.substringBeforeLast(".").ifBlank { current.projectName },
                 planWidthM = nextW,
                 planLengthM = nextL,
-                customAreaPerFloorM2 = if (useExactPolyArea) parsed.detectedAreaM2 else 0.0,
+                customAreaPerFloorM2 = 0.0, // Always exact X * Y
                 baysX = if (parsed.detectedBaysX in 1..10) parsed.detectedBaysX else current.baysX,
                 baysY = if (parsed.detectedBaysY in 1..12) parsed.detectedBaysY else current.baysY,
                 columnCount = if (parsed.detectedColumnCount > 0) parsed.detectedColumnCount else current.columnCount,

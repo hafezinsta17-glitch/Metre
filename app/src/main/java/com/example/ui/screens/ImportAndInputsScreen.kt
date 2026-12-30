@@ -90,6 +90,7 @@ fun ImportAndInputsScreen(
     state: TakeoffUiState,
     onPickCadFile: () -> Unit,
     onLoadSample: () -> Unit,
+    onOverrideCadUnit: (Double) -> Unit,
     onUpdateParams: ((StructuralParams) -> StructuralParams) -> Unit,
     onCalculateClick: () -> Unit,
     onSaveClick: () -> Unit,
@@ -328,16 +329,49 @@ fun ImportAndInputsScreen(
                                             )
                                             if (cad.detectedAreaM2 > 0.0) {
                                                 LtrMonoText(
-                                                    text = "Area: ${String.format(Locale.US, "%.1f", cad.detectedAreaM2)} m²",
+                                                    text = "${String.format(Locale.US, "%.1f", cad.planWidthM)}×${String.format(Locale.US, "%.1f", cad.planLengthM)} = ${String.format(Locale.US, "%.1f", cad.detectedAreaM2)} m²",
                                                     style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
                                                     color = badgeColor,
                                                 )
                                             }
-                                            Text(
-                                                text = cad.detectedUnit,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                                        }
+                                        Text(
+                                            text = cad.detectedUnit,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (cad.kind == CadFileKind.DXF_PARSED) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "تغییر واحد:",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                listOf(
+                                                    "متر" to 1.0,
+                                                    "سانتی‌متر" to 0.01,
+                                                    "میلی‌متر" to 0.001,
+                                                ).forEach { (label, scale) ->
+                                                    val selected = cad.detectedUnit.startsWith(label)
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = if (selected) badgeColor else MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = if (selected) 1f else 0.4f)),
+                                                        onClick = { onOverrideCadUnit(scale) },
+                                                        modifier = Modifier.testTag("dxf_unit_${scale}"),
+                                                    ) {
+                                                        Text(
+                                                            text = label,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -462,30 +496,27 @@ fun ImportAndInputsScreen(
                         testTagPrefix = "plan_length",
                         onValueChange = { v -> onUpdateParams { it.copy(planLengthM = v, customAreaPerFloorM2 = 0.0, customBeamLengthPerFloorM = 0.0) } },
                     )
-                    if (params.customAreaPerFloorM2 > 1.0) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth(),
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = "مساحت دقیق چندضلعی DXF: ${String.format(Locale.US, "%.1f", params.customAreaPerFloorM2)} m² (برای بازگشت به مستطیل، طول یا عرض را ویرایش کنید)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
+                            Text(
+                                text = "مساحت هر طبقه (دقیق X × Y):",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LtrMonoText(
+                                text = "${String.format(Locale.US, "%.2f", params.planWidthM * params.planLengthM)} m²",
+                                style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                     IntStepperRow(

@@ -333,11 +333,7 @@ object StructuralCalculator {
         // ============================================================
         // 4. SLAB / ROOF (سقف)
         // ============================================================
-        val floorAreaM2 = if (params.customAreaPerFloorM2 > 1.0) {
-            params.customAreaPerFloorM2
-        } else {
-            params.planWidthM * params.planLengthM
-        }
+        val floorAreaM2 = params.planWidthM * params.planLengthM
         val totalBuiltAreaM2 = round2(floorAreaM2 * floors)
         val slabSteelTotalKg = round2(totalBuiltAreaM2 * slabType.rebarKgPerM2)
         val slabBarD = if (slabType.needsSoffitFormwork) 12 else 8
@@ -663,7 +659,7 @@ object StructuralCalculator {
         val colFormworkM2 = round2(colCount * 2.0 * (effColB + effColH) * clearHeightM * floors)
         val beamFormworkM2 = round2(totalBeamLen * (2.0 * (if (isMasonry) 0.25 else beamDM) + effBeamW * 0.85))
         val slabFormworkM2 = if (slabType.needsSoffitFormwork) {
-            round2(totalBuiltAreaM2 * 0.92)
+            round2(totalBuiltAreaM2)
         } else {
             round2(params.planLengthM * 0.30 * floors * 2.0) // edge fascia for joist block
         }
