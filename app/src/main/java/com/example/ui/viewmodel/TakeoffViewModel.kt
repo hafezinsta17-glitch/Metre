@@ -7,6 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.calculator.StructuralCalculator
+import com.example.data.export.PdfReportGenerator
+import com.example.data.local.OfficeProfile
+import com.example.data.local.OfficeProfileRepository
 import com.example.data.local.ProjectEntity
 import com.example.data.model.CadFileKind
 import com.example.data.model.CadPlanData
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class AppTab(val labelFa: String) {
     PLAN("ورود پلان"),
@@ -48,9 +52,15 @@ data class TakeoffUiState(
     val projectSearchQuery: String = "",
     val editingProjectId: Int = 0,
     val showSaveDialog: Boolean = false,
+    val showOfficeScreen: Boolean = false,
+    val showExportDialog: Boolean = false,
+    val isExportingPdf: Boolean = false,
 )
 
-class TakeoffViewModel(private val repository: ProjectRepository) : ViewModel() {
+class TakeoffViewModel(
+    private val repository: ProjectRepository,
+    private val officeProfileRepository: OfficeProfileRepository,
+) : ViewModel() {
 
     private val moshi: Moshi = Moshi.Builder().build()
     private val paramsAdapter = moshi.adapter(StructuralParams::class.java)
@@ -60,6 +70,9 @@ class TakeoffViewModel(private val repository: ProjectRepository) : ViewModel() 
 
     val savedProjects: StateFlow<List<ProjectEntity>> = repository.allProjects
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val officeProfile: StateFlow<OfficeProfile> = officeProfileRepository.officeProfileFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OfficeProfile())
 
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent = _toastEvent.asSharedFlow()
@@ -103,6 +116,90 @@ class TakeoffViewModel(private val repository: ProjectRepository) : ViewModel() 
 
     fun setShowSaveDialog(show: Boolean) {
         _uiState.update { it.copy(showSaveDialog = show) }
+    }
+
+    fun setShowOfficeScreen(show: Boolean) {
+        _uiState.update { it.copy(showOfficeScreen = show) }
+    }
+
+    fun setShowExportDialog(show: Boolean) {
+        _uiState.update { it.copy(showExportDialog = show) }
+    }
+
+    fun exportPdf(
+        context: Context,
+        projectName: String,
+        clientName: String,
+        onPdfReady: (File) -> Unit,
+    ) {
+        val currentState = _uiState.value
+        if (currentState.isExportingPdf) return
+        val cleanProject = projectName.trim().ifBlank { currentState.params.projectName.ifBlank { "پروژه جدید" } }
+        val cleanClient = clientName.trim()
+        val updatedParams = currentState.params.copy(
+            projectName = cleanProject,
+            clientName = cleanClient,
+        )
+        val updatedResult = StructuralCalculator.calculate(updatedParams)
+        val profile = officeProfile.value
+
+        _uiState.update {
+            it.copy(
+                params = updatedParams,
+                result = updatedResult,
+                isExportingPdf = true,
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val appContext = context.applicationContext
+                val pdfFile = withContext(Dispatchers.IO) {
+                    PdfReportGenerator.generateReportPdf(
+                        context = appContext,
+                        params = updatedParams,
+                        result = updatedResult,
+                        officeProfile = profile,
+                        clientNameOverride = cleanClient,
+                        sourceFileName = currentState.cadPlan.fileName,
+                    )
+                }
+                _uiState.update { it.copy(isExportingPdf = false, showExportDialog = false) }
+                onPdfReady(pdfFile)
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isExportingPdf = false) }
+                _toastEvent.emit("خطا در ساخت فایل PDF: ${e.localizedMessage ?: "نامشخص"}")
+            }
+        }
+    }
+
+    fun saveOfficeProfile(profile: OfficeProfile) {
+        viewModelScope.launch {
+            officeProfileRepository.saveProfile(profile.copy(logoPath = officeProfile.value.logoPath))
+            _toastEvent.emit("مشخصات دفتر فنی ذخیره شد")
+            _uiState.update { it.copy(showOfficeScreen = false) }
+        }
+    }
+
+    fun importOfficeLogo(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = officeProfileRepository.importLogoFromUri(uri)
+            if (savedPath != null) {
+                officeProfileRepository.saveProfile(officeProfile.value.copy(logoPath = savedPath))
+                _toastEvent.emit("لوگوی دفتر فنی با موفقیت ثبت شد")
+            } else {
+                _toastEvent.emit("خطا در بارگذاری تصویر لوگو")
+            }
+        }
+    }
+
+    fun removeOfficeLogo() {
+        viewModelScope.launch {
+            val current = officeProfile.value
+            officeProfileRepository.deleteLogoFile(current.logoPath)
+            officeProfileRepository.saveProfile(current.copy(logoPath = ""))
+            _toastEvent.emit("لوگوی دفتر فنی حذف شد")
+        }
     }
 
     fun importCadUri(context: Context, uri: Uri) {
@@ -246,7 +343,12 @@ class TakeoffViewModel(private val repository: ProjectRepository) : ViewModel() 
 
     fun buildShareReport(): String {
         val state = _uiState.value
-        return StructuralCalculator.formatShareReport(state.params, state.result, state.cadPlan.fileName)
+        return StructuralCalculator.formatShareReport(
+            params = state.params,
+            result = state.result,
+            fileName = state.cadPlan.fileName,
+            officeProfile = officeProfile.value,
+        )
     }
 
     private fun applyParsedDefaults(current: StructuralParams, parsed: CadPlanData): StructuralParams {
@@ -282,10 +384,13 @@ class TakeoffViewModel(private val repository: ProjectRepository) : ViewModel() 
         return name to size
     }
 
-    class Factory(private val repository: ProjectRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repository: ProjectRepository,
+        private val officeProfileRepository: OfficeProfileRepository,
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return TakeoffViewModel(repository) as T
+            return TakeoffViewModel(repository, officeProfileRepository) as T
         }
     }
 }

@@ -114,6 +114,7 @@ data class CadPlanData(
 @JsonClass(generateAdapter = true)
 data class StructuralParams(
     val projectName: String = "ساختمان مسکونی جدید",
+    val clientName: String = "",
     // Structure System
     val structureSystem: String = StructureSystemType.CONCRETE.name,
     // Plan & General

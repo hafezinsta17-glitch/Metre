@@ -5,21 +5,45 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Architecture
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
+import java.io.File
 import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FormatListNumbered
@@ -61,6 +85,7 @@ import com.example.R
 import com.example.ui.screens.ConcreteFormworkScreen
 import com.example.ui.screens.ImportAndInputsScreen
 import com.example.ui.screens.ListoferScreen
+import com.example.ui.screens.OfficeProfileScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.viewmodel.AppTab
 import com.example.ui.viewmodel.TakeoffViewModel
@@ -70,6 +95,7 @@ import com.example.ui.viewmodel.TakeoffViewModel
 fun MainApp(viewModel: TakeoffViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedProjects by viewModel.savedProjects.collectAsStateWithLifecycle()
+    val officeProfile by viewModel.officeProfile.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -80,7 +106,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
     }
 
     // Back from secondary tabs returns to Plan tab
-    BackHandler(enabled = state.activeTab != AppTab.PLAN) {
+    BackHandler(enabled = !state.showOfficeScreen && state.activeTab != AppTab.PLAN) {
         viewModel.selectTab(AppTab.PLAN)
     }
 
@@ -93,14 +119,32 @@ fun MainApp(viewModel: TakeoffViewModel) {
         }
     }
 
-    fun launchShareSheet() {
+    fun launchTextShareSheet() {
         val reportText = viewModel.buildShareReport()
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "گزارش متره سازه - ${state.params.projectName}")
             putExtra(Intent.EXTRA_TEXT, reportText)
         }
-        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری گزارش متره"))
+        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری گزارش متنی"))
+    }
+
+    fun launchPdfShareSheet(pdfFile: File) {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            pdfFile,
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(
+                Intent.EXTRA_SUBJECT,
+                "گزارش PDF متره سازه - ${state.params.projectName}",
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "اشتراک‌گذاری گزارش PDF"))
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -113,23 +157,59 @@ fun MainApp(viewModel: TakeoffViewModel) {
                 topBar = {
                     TopAppBar(
                         title = {
-                            Text(
-                                text = when (state.activeTab) {
-                                    AppTab.PLAN -> stringResource(R.string.app_name)
-                                    AppTab.LISTOFER -> "لیستوفر میلگرد"
-                                    AppTab.CONCRETE -> "بتن، سیمان و قالب"
-                                    AppTab.PROJECTS -> "پروژه‌های ذخیره‌شده"
-                                },
-                                style = MaterialTheme.typography.titleLarge,
-                            )
+                            val logoFile = remember(officeProfile.logoPath) {
+                                officeProfile.logoPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (!state.showOfficeScreen && logoFile != null) {
+                                    AsyncImage(
+                                        model = logoFile,
+                                        contentDescription = "لوگوی دفتر فنی",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                    )
+                                }
+                                Text(
+                                    text = if (state.showOfficeScreen) {
+                                        "دفتر فنی مهندسی"
+                                    } else when (state.activeTab) {
+                                        AppTab.PLAN -> officeProfile.officeName.ifBlank { stringResource(R.string.app_name) }
+                                        AppTab.LISTOFER -> "لیستوفر میلگرد"
+                                        AppTab.CONCRETE -> "بتن، سیمان و قالب"
+                                        AppTab.PROJECTS -> "پروژه‌های ذخیره‌شده"
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         },
                         actions = {
-                            if (state.activeTab != AppTab.PROJECTS) {
+                            if (!state.showOfficeScreen) {
                                 IconButton(
-                                    onClick = { viewModel.setShowSaveDialog(true) },
-                                    modifier = Modifier.testTag("top_save_button"),
+                                    onClick = { viewModel.setShowOfficeScreen(true) },
+                                    modifier = Modifier.testTag("top_office_button"),
                                 ) {
-                                    Icon(Icons.Filled.Save, contentDescription = "ذخیره پروژه")
+                                    Icon(Icons.Filled.Business, contentDescription = "تنظیمات دفتر فنی مهندسی")
+                                }
+                                if (state.activeTab != AppTab.PROJECTS) {
+                                    IconButton(
+                                        onClick = { viewModel.setShowExportDialog(true) },
+                                        modifier = Modifier.testTag("top_pdf_button"),
+                                    ) {
+                                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "خروجی PDF گزارش")
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.setShowSaveDialog(true) },
+                                        modifier = Modifier.testTag("top_save_button"),
+                                    ) {
+                                        Icon(Icons.Filled.Save, contentDescription = "ذخیره پروژه")
+                                    }
                                 }
                             }
                         },
@@ -140,7 +220,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                     )
                 },
                 floatingActionButton = {
-                    if (state.activeTab == AppTab.PROJECTS) {
+                    if (!state.showOfficeScreen && state.activeTab == AppTab.PROJECTS) {
                         FloatingActionButton(
                             onClick = { viewModel.startNewProject() },
                             modifier = Modifier.testTag("fab_new_project"),
@@ -150,7 +230,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                     }
                 },
                 bottomBar = {
-                    if (!useRail) {
+                    if (!useRail && !state.showOfficeScreen) {
                         NavigationBar {
                             AppTab.entries.forEach { tab ->
                                 val selected = state.activeTab == tab
@@ -176,7 +256,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    if (useRail) {
+                    if (useRail && !state.showOfficeScreen) {
                         NavigationRail(modifier = Modifier.fillMaxHeight()) {
                             AppTab.entries.forEach { tab ->
                                 val selected = state.activeTab == tab
@@ -197,36 +277,46 @@ fun MainApp(viewModel: TakeoffViewModel) {
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Crossfade(targetState = state.activeTab, label = "tab_fade") { tab ->
-                            when (tab) {
-                                AppTab.PLAN -> ImportAndInputsScreen(
-                                    state = state,
-                                    onPickCadFile = {
-                                        openCadLauncher.launch(arrayOf("*/*"))
-                                    },
-                                    onLoadSample = { viewModel.loadSamplePlan() },
-                                    onUpdateParams = { viewModel.updateParams(it) },
-                                    onCalculateClick = { viewModel.calculateAndOpenListofer() },
-                                    onSaveClick = { viewModel.setShowSaveDialog(true) },
-                                )
-                                AppTab.LISTOFER -> ListoferScreen(
-                                    state = state,
-                                    onSelectCategory = { viewModel.selectCategory(it) },
-                                    onSelectDiameter = { viewModel.selectDiameterFilter(it) },
-                                    onShareReport = { launchShareSheet() },
-                                )
-                                AppTab.CONCRETE -> ConcreteFormworkScreen(
-                                    state = state,
-                                    onShareReport = { launchShareSheet() },
-                                )
-                                AppTab.PROJECTS -> ProjectsScreen(
-                                    projects = savedProjects,
-                                    searchQuery = state.projectSearchQuery,
-                                    onSearchChange = { viewModel.updateSearchQuery(it) },
-                                    onOpenProject = { viewModel.loadProject(it) },
-                                    onDeleteProject = { viewModel.deleteProject(it) },
-                                    onStartNew = { viewModel.startNewProject() },
-                                )
+                        if (state.showOfficeScreen) {
+                            OfficeProfileScreen(
+                                initialProfile = officeProfile,
+                                onSave = { viewModel.saveOfficeProfile(it) },
+                                onPickLogoUri = { viewModel.importOfficeLogo(it) },
+                                onRemoveLogo = { viewModel.removeOfficeLogo() },
+                                onBack = { viewModel.setShowOfficeScreen(false) },
+                            )
+                        } else {
+                            Crossfade(targetState = state.activeTab, label = "tab_fade") { tab ->
+                                when (tab) {
+                                    AppTab.PLAN -> ImportAndInputsScreen(
+                                        state = state,
+                                        onPickCadFile = {
+                                            openCadLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        onLoadSample = { viewModel.loadSamplePlan() },
+                                        onUpdateParams = { viewModel.updateParams(it) },
+                                        onCalculateClick = { viewModel.calculateAndOpenListofer() },
+                                        onSaveClick = { viewModel.setShowSaveDialog(true) },
+                                    )
+                                    AppTab.LISTOFER -> ListoferScreen(
+                                        state = state,
+                                        onSelectCategory = { viewModel.selectCategory(it) },
+                                        onSelectDiameter = { viewModel.selectDiameterFilter(it) },
+                                        onShareReport = { viewModel.setShowExportDialog(true) },
+                                    )
+                                    AppTab.CONCRETE -> ConcreteFormworkScreen(
+                                        state = state,
+                                        onShareReport = { viewModel.setShowExportDialog(true) },
+                                    )
+                                    AppTab.PROJECTS -> ProjectsScreen(
+                                        projects = savedProjects,
+                                        searchQuery = state.projectSearchQuery,
+                                        onSearchChange = { viewModel.updateSearchQuery(it) },
+                                        onOpenProject = { viewModel.loadProject(it) },
+                                        onDeleteProject = { viewModel.deleteProject(it) },
+                                        onStartNew = { viewModel.startNewProject() },
+                                    )
+                                }
                             }
                         }
                     }
@@ -238,6 +328,34 @@ fun MainApp(viewModel: TakeoffViewModel) {
                     initialName = state.params.projectName,
                     onDismiss = { viewModel.setShowSaveDialog(false) },
                     onConfirm = { name -> viewModel.saveCurrentProject(name) },
+                )
+            }
+
+            if (state.showExportDialog) {
+                ExportPdfDialog(
+                    initialProjectName = state.params.projectName,
+                    initialClientName = state.params.clientName,
+                    officeName = officeProfile.officeName,
+                    hasLogo = officeProfile.logoPath.isNotBlank() && File(officeProfile.logoPath).exists(),
+                    isExporting = state.isExportingPdf,
+                    onOpenOfficeSettings = {
+                        viewModel.setShowExportDialog(false)
+                        viewModel.setShowOfficeScreen(true)
+                    },
+                    onDismiss = { if (!state.isExportingPdf) viewModel.setShowExportDialog(false) },
+                    onExportPdf = { projectName, clientName ->
+                        viewModel.exportPdf(
+                            context = context,
+                            projectName = projectName,
+                            clientName = clientName,
+                            onPdfReady = { pdfFile -> launchPdfShareSheet(pdfFile) },
+                        )
+                    },
+                    onShareText = { projectName, clientName ->
+                        viewModel.updateParams { it.copy(projectName = projectName, clientName = clientName) }
+                        viewModel.setShowExportDialog(false)
+                        launchTextShareSheet()
+                    },
                 )
             }
         }
@@ -280,6 +398,143 @@ private fun SaveProjectDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
+                Text("انصراف")
+            }
+        },
+    )
+}
+
+@Composable
+private fun ExportPdfDialog(
+    initialProjectName: String,
+    initialClientName: String,
+    officeName: String,
+    hasLogo: Boolean,
+    isExporting: Boolean,
+    onOpenOfficeSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    onExportPdf: (projectName: String, clientName: String) -> Unit,
+    onShareText: (projectName: String, clientName: String) -> Unit,
+) {
+    var projectName by remember(initialProjectName) { mutableStateOf(initialProjectName) }
+    var clientName by remember(initialClientName) { mutableStateOf(initialClientName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.PictureAsPdf,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        title = { Text("خروجی PDF و اشتراک‌گذاری") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = projectName,
+                    onValueChange = { projectName = it },
+                    label = { Text("نام پروژه") },
+                    singleLine = true,
+                    enabled = !isExporting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_project_name_input"),
+                    shape = MaterialTheme.shapes.medium,
+                )
+                OutlinedTextField(
+                    value = clientName,
+                    onValueChange = { clientName = it },
+                    label = { Text("نام مشتری / کارفرما") },
+                    leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                    singleLine = true,
+                    enabled = !isExporting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_client_name_input"),
+                    shape = MaterialTheme.shapes.medium,
+                )
+
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (officeName.isNotBlank()) "سربرگ دفتر فنی: $officeName" else "سربرگ دفتر فنی تنظیم نشده است",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (hasLogo) "لوگوی دفتر فنی و مشخصات تماس در بالای گزارش PDF درج می‌شود."
+                            else "برای درج نام، شماره پروانه و لوگو در سربرگ PDF، مشخصات دفتر فنی را تکمیل کنید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (officeName.isBlank() || !hasLogo) {
+                            TextButton(
+                                onClick = onOpenOfficeSettings,
+                                enabled = !isExporting,
+                                modifier = Modifier.testTag("export_open_office_button"),
+                            ) {
+                                Icon(Icons.Filled.Business, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تنظیم مشخصات دفتر فنی و لوگو")
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { onShareText(projectName, clientName) },
+                    enabled = !isExporting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("export_share_text_button"),
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("اشتراک‌گذاری به صورت متن")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onExportPdf(projectName, clientName) },
+                enabled = !isExporting,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("export_generate_pdf_button"),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                if (isExporting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("در حال ساخت PDF...")
+                } else {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ساخت و اشتراک‌گذاری PDF")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isExporting,
+                modifier = Modifier.testTag("export_cancel_button"),
+            ) {
                 Text("انصراف")
             }
         },

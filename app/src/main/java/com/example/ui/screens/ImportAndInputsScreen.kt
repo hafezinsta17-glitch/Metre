@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Foundation
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.ViewColumn
@@ -387,6 +388,18 @@ fun ImportAndInputsScreen(
                         Icon(Icons.Filled.Save, contentDescription = "ذخیره پروژه", modifier = Modifier.size(20.dp))
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = params.clientName,
+                    onValueChange = { client -> onUpdateParams { it.copy(clientName = client) } },
+                    label = { Text("نام مشتری / کارفرما (جهت درج در گزارش PDF)") },
+                    leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("client_name_input"),
+                    shape = MaterialTheme.shapes.medium,
+                )
             }
 
             // 1. General & Floors

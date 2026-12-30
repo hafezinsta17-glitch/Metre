@@ -1,5 +1,6 @@
 package com.example.data.calculator
 
+import com.example.data.local.OfficeProfile
 import com.example.data.model.ColumnStirrupLayout
 import com.example.data.model.ConcreteItem
 import com.example.data.model.DiameterSummary
@@ -767,10 +768,25 @@ object StructuralCalculator {
         )
     }
 
-    fun formatShareReport(params: StructuralParams, result: TakeoffResult, fileName: String): String {
+    fun formatShareReport(
+        params: StructuralParams,
+        result: TakeoffResult,
+        fileName: String,
+        officeProfile: OfficeProfile? = null,
+    ): String {
         val sb = StringBuilder()
+        if (officeProfile != null && officeProfile.isConfigured) {
+            if (officeProfile.officeName.isNotBlank()) sb.appendLine("دفتر فنی مهندسی: ${officeProfile.officeName}")
+            if (officeProfile.engineerName.isNotBlank()) sb.appendLine("مهندس مسئول: ${officeProfile.engineerName}")
+            if (officeProfile.licenseNumber.isNotBlank()) sb.appendLine("شماره پروانه: ${officeProfile.licenseNumber}")
+            if (officeProfile.phone.isNotBlank()) sb.appendLine("تماس: ${officeProfile.phone}")
+            if (officeProfile.address.isNotBlank()) sb.appendLine("آدرس: ${officeProfile.address}")
+            if (officeProfile.emailOrWebsite.isNotBlank()) sb.appendLine(officeProfile.emailOrWebsite)
+            sb.appendLine("════════════════════════════════")
+        }
         sb.appendLine("گزارش متره سازه و لیستوفر میلگرد")
         sb.appendLine("پروژه: ${params.projectName}")
+        if (params.clientName.isNotBlank()) sb.appendLine("نام مشتری / کارفرما: ${params.clientName}")
         if (fileName.isNotBlank()) sb.appendLine("فایل پلان: $fileName")
         sb.appendLine("نوع سازه: ${result.structureSystem.titleFa}")
         sb.appendLine("ابعاد پلان: ${params.planWidthM} × ${params.planLengthM} متر | طبقات: ${params.floors} | زیربنا: ${result.totalBuiltAreaM2} m²")
