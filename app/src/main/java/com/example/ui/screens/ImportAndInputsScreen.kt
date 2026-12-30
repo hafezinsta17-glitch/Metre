@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -91,6 +93,8 @@ fun ImportAndInputsScreen(
     onPickCadFile: () -> Unit,
     onLoadSample: () -> Unit,
     onOverrideCadUnit: (Double) -> Unit,
+    onSelectCadCandidate: (Int) -> Unit,
+    onSelectCadBoundsOption: (String) -> Unit,
     onUpdateParams: ((StructuralParams) -> StructuralParams) -> Unit,
     onCalculateClick: () -> Unit,
     onSaveClick: () -> Unit,
@@ -321,7 +325,10 @@ fun ImportAndInputsScreen(
                                             }
                                         }
                                     } else if (cad.kind == CadFileKind.DXF_PARSED || cad.kind == CadFileKind.SAMPLE_DXF) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                             LtrMonoText(
                                                 text = "Cols: ${cad.detectedColumnCount}",
                                                 style = MonoLabelStyle,
@@ -329,14 +336,26 @@ fun ImportAndInputsScreen(
                                             )
                                             if (cad.detectedAreaM2 > 0.0) {
                                                 LtrMonoText(
-                                                    text = "${String.format(Locale.US, "%.1f", cad.planWidthM)}×${String.format(Locale.US, "%.1f", cad.planLengthM)} = ${String.format(Locale.US, "%.1f", cad.detectedAreaM2)} m²",
+                                                    text = "${String.format(Locale.US, "%.2f", cad.planWidthM)}×${String.format(Locale.US, "%.2f", cad.planLengthM)} = ${String.format(Locale.US, "%.2f", cad.detectedAreaM2)} m²",
                                                     style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
                                                     color = badgeColor,
                                                 )
                                             }
                                         }
+                                        if (cad.detectedLayerStats.isNotBlank()) {
+                                            Text(
+                                                text = "لایه‌های شناسایی‌شده: ${cad.detectedLayerStats}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                         Text(
-                                            text = cad.detectedUnit,
+                                            text = buildString {
+                                                append("واحد: ${cad.detectedUnit}")
+                                                if (cad.confidenceLabel.isNotBlank()) {
+                                                    append(" • دقت تشخیص: ${cad.confidenceLabel} (${cad.confidenceScore}٪)")
+                                                }
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -369,6 +388,73 @@ fun ImportAndInputsScreen(
                                                             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                                         )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (cad.candidatePlans.size >= 2) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(
+                                                    text = "انتخاب پلان (${cad.candidatePlans.size} پلان یافت شد):",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    cad.candidatePlans.forEachIndexed { idx, cand ->
+                                                        val selected = idx == cad.selectedCandidateIndex
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = if (selected) badgeColor else MaterialTheme.colorScheme.surface,
+                                                            border = BorderStroke(1.dp, badgeColor.copy(alpha = if (selected) 1f else 0.4f)),
+                                                            onClick = { onSelectCadCandidate(idx) },
+                                                            modifier = Modifier.testTag("dxf_candidate_$idx"),
+                                                        ) {
+                                                            Text(
+                                                                text = "${cand.titleFa}: ${String.format(Locale.US, "%.1f×%.1f", cand.widthM, cand.lengthM)}" +
+                                                                    if (cand.columnCount > 0) " (${cand.columnCount} ستون)" else "",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (cad.detectionSources.size >= 2) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(
+                                                    text = "مبنای اندازه‌گیری (دقیق X×Y):",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    cad.detectionSources.forEach { opt ->
+                                                        val selected = opt.key == cad.selectedSourceKey
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = if (selected) badgeColor else MaterialTheme.colorScheme.surface,
+                                                            border = BorderStroke(1.dp, badgeColor.copy(alpha = if (selected) 1f else 0.4f)),
+                                                            onClick = { onSelectCadBoundsOption(opt.key) },
+                                                            modifier = Modifier.testTag("dxf_source_${opt.key}"),
+                                                        ) {
+                                                            Text(
+                                                                text = "${opt.labelFa} (${String.format(Locale.US, "%.2f×%.2f", opt.widthM, opt.lengthM)})",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

@@ -1,14 +1,13 @@
 package com.example.data.parser
 
+import com.example.data.model.CadBoundsOption
 import com.example.data.model.CadColumnPoint
 import com.example.data.model.CadFileKind
 import com.example.data.model.CadLine
+import com.example.data.model.CadPlanCandidate
 import com.example.data.model.CadPlanData
 import com.example.data.model.StructuralParams
-import java.io.ByteArrayInputStream
 import java.io.InputStream
-import java.nio.charset.Charset
-import java.nio.charset.CodingErrorAction
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -17,27 +16,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Parses AutoCAD DWG (binary header, version, metadata & readable structural tokens)
- * and DXF (smart ASCII entity geometry: LINE, LWPOLYLINE, POLYLINE/VERTEX, SOLID, TRACE,
- * CIRCLE, INSERT with BLOCK sizes, TEXT, MTEXT).
+ * Smart AutoCAD DWG/DXF blueprint analyzer.
  *
  * Key guarantees:
- * - Plan area is ALWAYS exact X × Y (never subtracting corners or inner voids).
- * - Column bounds include outer faces (center ± half width/depth), preventing under-measuring.
- * - No tail trimming of real building corners.
- * - Supports UTF-8 (with BOM) and Windows-1256 (Persian AutoCAD DXF layer names).
- * - Multi-plan DXF sheets are split into spatial clusters so side-by-side floors don't inflate X/Y.
- * - Unit detection uses p90 structural segments & column sizes (never tiny detail medians)
- *   and supports explicit manual unit override (m / cm / mm).
+ * - Plan area is ALWAYS exact X × Y (never subtracting corners, notches, or inner voids).
+ * - Column outer faces (center ± half width/depth) are preserved.
+ * - Multi-signal scoring unit detection resists stale $INSUNITS headers (e.g. default mm/inch).
+ * - Adaptive nearest-neighbor clustering isolates side-by-side floor plans without breaking wide spans.
+ * - Rejects giant enclosing sheet/site frames and offers interactive plan & measurement-source chips.
  */
 object CadPlanParser {
-
-    private data class Point2D(val x: Double, val y: Double)
-
-    private data class BlockInfo(
-        val width: Double,
-        val height: Double,
-    )
 
     private data class RectBounds(
         val minX: Double,
@@ -48,6 +36,8 @@ object CadPlanParser {
         val width: Double get() = max(0.0, maxX - minX)
         val height: Double get() = max(0.0, maxY - minY)
         val area: Double get() = width * height
+        fun expand(margin: Double) = RectBounds(minX - margin, maxX + margin, minY - margin, maxY + margin)
+        fun containsPoint(x: Double, y: Double) = x in minX..maxX && y in minY..maxY
     }
 
     private val DWG_VERSIONS = mapOf(
@@ -59,35 +49,6 @@ object CadPlanParser {
         "AC1024" to "AutoCAD 2010 / 2012",
         "AC1027" to "AutoCAD 2013 / 2017",
         "AC1032" to "AutoCAD 2018 – 2025",
-    )
-
-    private val IGNORED_LAYER_KEYWORDS = listOf(
-        "DIM", "DIMENSION", "TITLE", "BORDER", "SHEET", "CART", "LEGEND", "NOTE",
-        "TABLE", "ANNO", "TEXT", "TXT", "DEFPOINTS", "VIEWPORT", "NORTH", "HATCH",
-        "LEADER", "STAMP", "LOGO", "SIGN", "PLOT", "TAG", "LABEL", "SYMBOL", "FURN",
-        "DOOR", "WINDOW", "TREE", "PLANT", "CAR", "STAIR_TXT", "ARROW", "SECTION_MARK",
-        "کادر", "ابعاد", "اندازه", "جدول", "متن", "راهنما", "عنوان", "هاشور", "مقیاس",
-        "توضیح", "مبلمان", "درخت", "ماشین",
-    )
-    private val BOUNDARY_LAYER_KEYWORDS = listOf(
-        "SLAB", "BOUNDARY", "PERIMETER", "OUTLINE", "FLOOR", "AREA", "ROOF",
-        "FOOTPRINT", "EXTERIOR", "EXTERNAL", "PLOTLINE", "SITE",
-        "سقف", "دال", "زیربنا", "مساحت", "محیط", "مرز", "محدوده", "بنا",
-    )
-    private val COLUMN_LAYER_KEYWORDS = listOf(
-        "COL", "STUN", "SOTOON", "COLUMN", "PILAR", "PIER", "ستون", "S_C", "C-", "C_",
-    )
-    private val BEAM_LAYER_KEYWORDS = listOf(
-        "BEAM", "TIR", "TIE", "GIRDER", "تیر", "S_B", "B-", "B_", "STR_FRAME",
-    )
-    private val FOUND_LAYER_KEYWORDS = listOf(
-        "FOUND", "FOOT", "STRIP", "MAT", "SHENAJ", "شناژ", "فونداسیون", "پی",
-    )
-    private val WALL_LAYER_KEYWORDS = listOf(
-        "WALL", "DIVAR", "MASONRY", "ARCH", "دیوار", "معماری",
-    )
-    private val AXIS_LAYER_KEYWORDS = listOf(
-        "AXIS", "GRID", "AXE", "آکس", "اکس", "محور",
     )
 
     fun parseStream(
@@ -136,30 +97,91 @@ object CadPlanParser {
         }
     }
 
+    fun applyCandidatePlan(current: CadPlanData, candidateIndex: Int): CadPlanData {
+        val candidate = current.candidatePlans.getOrNull(candidateIndex) ?: return current
+        val chosenBounds = candidate.boundsOptions.firstOrNull { it.key == candidate.selectedSourceKey }
+            ?: candidate.boundsOptions.firstOrNull()
+        val w = chosenBounds?.widthM ?: candidate.widthM
+        val l = chosenBounds?.lengthM ?: candidate.lengthM
+        val area = round2(w * l)
+        val note = chosenBounds?.labelFa ?: candidate.sourceNoteFa
+        val isWarn = w > 120.0 || l > 120.0 || area < 9.0
+        val msg = buildStatusMessage(
+            isSample = false,
+            planW = w,
+            planL = l,
+            exactAreaM2 = area,
+            colCount = candidate.columnCount,
+            candidateCount = current.candidatePlans.size,
+            areaSourceNote = note,
+            confidenceLabel = confidenceLabelOf(candidate.confidenceScore),
+            isWarning = isWarn,
+        )
+        return current.copy(
+            selectedCandidateIndex = candidateIndex,
+            detectedColumnCount = candidate.columnCount,
+            planWidthM = w,
+            planLengthM = l,
+            detectedAreaM2 = area,
+            detectedBaysX = candidate.baysX,
+            detectedBaysY = candidate.baysY,
+            areaSourceNote = note,
+            beamTotalLengthM = candidate.beamTotalLengthM,
+            lines = candidate.lines,
+            columns = candidate.columns,
+            detectionSources = candidate.boundsOptions,
+            selectedSourceKey = chosenBounds?.key ?: candidate.selectedSourceKey,
+            confidenceScore = candidate.confidenceScore,
+            confidenceLabel = confidenceLabelOf(candidate.confidenceScore),
+            statusMessage = msg,
+            isWarning = isWarn,
+        )
+    }
+
+    fun applyBoundsOption(current: CadPlanData, optionKey: String): CadPlanData {
+        val opt = current.detectionSources.firstOrNull { it.key == optionKey } ?: return current
+        val exactArea = round2(opt.widthM * opt.lengthM)
+        val isWarn = opt.widthM > 120.0 || opt.lengthM > 120.0 || exactArea < 9.0
+        val updatedCandidates = current.candidatePlans.mapIndexed { idx, c ->
+            if (idx == current.selectedCandidateIndex) {
+                c.copy(
+                    widthM = opt.widthM,
+                    lengthM = opt.lengthM,
+                    areaM2 = exactArea,
+                    selectedSourceKey = opt.key,
+                    sourceNoteFa = opt.labelFa,
+                )
+            } else c
+        }
+        val msg = buildStatusMessage(
+            isSample = false,
+            planW = opt.widthM,
+            planL = opt.lengthM,
+            exactAreaM2 = exactArea,
+            colCount = current.detectedColumnCount,
+            candidateCount = current.candidatePlans.size,
+            areaSourceNote = opt.labelFa,
+            confidenceLabel = current.confidenceLabel,
+            isWarning = isWarn,
+        )
+        return current.copy(
+            planWidthM = opt.widthM,
+            planLengthM = opt.lengthM,
+            detectedAreaM2 = exactArea,
+            areaSourceNote = opt.labelFa,
+            selectedSourceKey = opt.key,
+            candidatePlans = updatedCandidates,
+            statusMessage = msg,
+            isWarning = isWarn,
+        )
+    }
+
     private fun looksLikeDxf(bytes: ByteArray): Boolean {
         val sampleLen = min(bytes.size, 8192)
         val text = String(bytes, 0, sampleLen, Charsets.ISO_8859_1)
-        return text.contains("SECTION") && (text.contains("HEADER") || text.contains("ENTITIES") || text.contains("TABLES") || text.contains("BLOCKS"))
-    }
-
-    private fun decodeDxfText(bytes: ByteArray): String {
-        val hasUtf8Bom = bytes.size >= 3 &&
-            bytes[0] == 0xEF.toByte() &&
-            bytes[1] == 0xBB.toByte() &&
-            bytes[2] == 0xBF.toByte()
-        if (hasUtf8Bom) {
-            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
-        }
-        // Try strict UTF-8 first; fall back to Windows-1256 for Persian/Arabic ANSI DXF files
-        return try {
-            val decoder = Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-            decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        } catch (_: Exception) {
-            runCatching { String(bytes, Charset.forName("windows-1256")) }
-                .getOrElse { String(bytes, Charsets.ISO_8859_1) }
-        }
+        return text.contains("SECTION") && (
+            text.contains("HEADER") || text.contains("ENTITIES") || text.contains("TABLES") || text.contains("BLOCKS")
+            )
     }
 
     private fun parseDwgBinary(fileName: String, fileSize: Long, magic: String, bytes: ByteArray): CadPlanData {
@@ -205,23 +227,6 @@ object CadPlanParser {
         return found.toList()
     }
 
-    private fun classifyLayer(layer: String): String {
-        val upper = layer.uppercase(Locale.ROOT)
-        val isExplicitStructural = upper.contains("STR") || upper.startsWith("S_") || upper.startsWith("S-")
-        if (IGNORED_LAYER_KEYWORDS.any { upper.contains(it) }) return "IGNORED"
-        if (upper.contains("FRAME") && !isExplicitStructural) return "IGNORED"
-
-        return when {
-            COLUMN_LAYER_KEYWORDS.any { upper.contains(it) } -> "COLUMN"
-            BOUNDARY_LAYER_KEYWORDS.any { upper.contains(it) } -> "BOUNDARY"
-            BEAM_LAYER_KEYWORDS.any { upper.contains(it) } -> "BEAM"
-            FOUND_LAYER_KEYWORDS.any { upper.contains(it) } -> "FOUNDATION"
-            AXIS_LAYER_KEYWORDS.any { upper.contains(it) } -> "AXIS"
-            WALL_LAYER_KEYWORDS.any { upper.contains(it) } -> "WALL"
-            else -> "LINE"
-        }
-    }
-
     private fun parseDxfAscii(
         fileName: String,
         fileSize: Long,
@@ -229,249 +234,9 @@ object CadPlanParser {
         isSample: Boolean,
         forcedScaleToMeters: Double? = null,
     ): CadPlanData {
-        val text = decodeDxfText(bytes)
-        val rawLines = text.lineSequence().map { it.trim() }.toList()
-        val pairs = ArrayList<Pair<Int, String>>(rawLines.size / 2)
+        val doc = DxfEntityReader.read(bytes)
 
-        var idx = 0
-        while (idx + 1 < rawLines.size) {
-            val code = rawLines[idx].toIntOrNull()
-            val value = rawLines[idx + 1]
-            if (code != null) {
-                pairs.add(code to value)
-            } else {
-                // Resync by 1 line if a stray blank line occurred
-                idx += 1
-                continue
-            }
-            idx += 2
-        }
-
-        // 1. Read INSUNITS from HEADER section (0 = unitless/unset)
-        var insUnits = 0
-        var inHeader = false
-        var waitingInsUnits = false
-        for ((code, value) in pairs) {
-            if (code == 2 && value.equals("HEADER", ignoreCase = true)) inHeader = true
-            else if (code == 0 && value.equals("ENDSEC", ignoreCase = true) && inHeader) break
-            if (inHeader) {
-                if (code == 9 && value == "\$INSUNITS") waitingInsUnits = true
-                else if (waitingInsUnits && code == 70) {
-                    insUnits = value.toIntOrNull() ?: 0
-                    waitingInsUnits = false
-                }
-            }
-        }
-
-        // 2. Parse BLOCKS section to get true dimensions of column INSERT blocks
-        val blockSizes = parseBlockSizes(pairs)
-
-        // 3. Parse ENTITIES section
-        val allLines = mutableListOf<CadLine>()
-        val rawColumns = mutableListOf<CadColumnPoint>()
-        val rawColumnDims = mutableListOf<Double>()
-        val layers = LinkedHashSet<String>()
-        val textLabels = mutableListOf<String>()
-        var entityCount = 0
-
-        var inEntities = false
-        var i = 0
-
-        fun recordColumnBox(minX: Double, maxX: Double, minY: Double, maxY: Double, layer: String, label: String = "") {
-            val w = max(0.0, maxX - minX)
-            val h = max(0.0, maxY - minY)
-            if (w > 0.0 && h > 0.0) {
-                rawColumnDims.add(max(w, h))
-                rawColumns.add(
-                    CadColumnPoint(
-                        x = (minX + maxX) / 2.0,
-                        y = (minY + maxY) / 2.0,
-                        widthM = w,
-                        depthM = h,
-                        layer = layer,
-                        label = label,
-                    )
-                )
-            }
-        }
-
-        fun recordPolyline(pts: List<Point2D>, isClosedFlag: Boolean, layer: String, kind: String) {
-            if (pts.size < 2 || kind == "IGNORED") return
-            val tol = 1e-2
-            val isGeomClosed = pts.size >= 4 && hypot(pts.first().x - pts.last().x, pts.first().y - pts.last().y) <= tol
-            val isClosed = isClosedFlag || isGeomClosed
-            val cleanPts = if (isGeomClosed) pts.dropLast(1) else pts
-            if (cleanPts.size < 2) return
-
-            for (k in 0 until cleanPts.size - 1) {
-                allLines.add(CadLine(cleanPts[k].x, cleanPts[k].y, cleanPts[k + 1].x, cleanPts[k + 1].y, layer, kind))
-            }
-            if (isClosed && cleanPts.size >= 3) {
-                allLines.add(CadLine(cleanPts.last().x, cleanPts.last().y, cleanPts.first().x, cleanPts.first().y, layer, kind))
-            }
-            if (kind == "COLUMN" && isClosed && cleanPts.size >= 3) {
-                recordColumnBox(
-                    minX = cleanPts.minOf { it.x },
-                    maxX = cleanPts.maxOf { it.x },
-                    minY = cleanPts.minOf { it.y },
-                    maxY = cleanPts.maxOf { it.y },
-                    layer = layer,
-                )
-            }
-        }
-
-        while (i < pairs.size) {
-            val (code, value) = pairs[i]
-            if (code == 2 && value.equals("ENTITIES", ignoreCase = true)) {
-                inEntities = true
-                i++
-                continue
-            }
-            if (inEntities && code == 0 && value.equals("ENDSEC", ignoreCase = true)) break
-            if (!inEntities) {
-                i++
-                continue
-            }
-            if (code == 0) {
-                val entityType = value.uppercase(Locale.ROOT)
-                val entityPairs = mutableListOf<Pair<Int, String>>()
-                var j = i + 1
-                while (j < pairs.size && pairs[j].first != 0) {
-                    entityPairs.add(pairs[j])
-                    j++
-                }
-                i = j
-                entityCount++
-
-                val layer = entityPairs.firstOrNull { it.first == 8 }?.second ?: "0"
-                layers.add(layer)
-                val lineKind = classifyLayer(layer)
-
-                when (entityType) {
-                    "LINE" -> {
-                        if (lineKind == "IGNORED") continue
-                        val x1 = entityPairs.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull() ?: continue
-                        val y1 = entityPairs.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull() ?: continue
-                        val x2 = entityPairs.firstOrNull { it.first == 11 }?.second?.toDoubleOrNull() ?: continue
-                        val y2 = entityPairs.firstOrNull { it.first == 21 }?.second?.toDoubleOrNull() ?: continue
-                        allLines.add(CadLine(x1, y1, x2, y2, layer, lineKind))
-                    }
-                    "LWPOLYLINE" -> {
-                        val pts = mutableListOf<Point2D>()
-                        var pendingX: Double? = null
-                        var isClosed = false
-                        for ((ec, ev) in entityPairs) {
-                            when (ec) {
-                                10 -> pendingX = ev.toDoubleOrNull()
-                                20 -> {
-                                    val yVal = ev.toDoubleOrNull()
-                                    val xVal = pendingX
-                                    if (xVal != null && yVal != null) {
-                                        pts.add(Point2D(xVal, yVal))
-                                        pendingX = null
-                                    }
-                                }
-                                70 -> if ((ev.toIntOrNull() ?: 0) and 1 == 1) isClosed = true
-                            }
-                        }
-                        recordPolyline(pts, isClosed, layer, lineKind)
-                    }
-                    "POLYLINE" -> {
-                        val isClosed = ((entityPairs.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1) == 1
-                        val pts = mutableListOf<Point2D>()
-                        while (i < pairs.size) {
-                            if (pairs[i].first == 0) {
-                                val subType = pairs[i].second.uppercase(Locale.ROOT)
-                                val subPairs = mutableListOf<Pair<Int, String>>()
-                                var k = i + 1
-                                while (k < pairs.size && pairs[k].first != 0) {
-                                    subPairs.add(pairs[k])
-                                    k++
-                                }
-                                i = k
-                                if (subType == "VERTEX") {
-                                    val vx = subPairs.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull()
-                                    val vy = subPairs.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull()
-                                    if (vx != null && vy != null) pts.add(Point2D(vx, vy))
-                                } else if (subType == "SEQEND") {
-                                    break
-                                } else {
-                                    i -= (subPairs.size + 1)
-                                    break
-                                }
-                            } else {
-                                i++
-                            }
-                        }
-                        recordPolyline(pts, isClosed, layer, lineKind)
-                    }
-                    "SOLID", "TRACE", "3DFACE" -> {
-                        if (lineKind == "IGNORED") continue
-                        val xs = listOfNotNull(
-                            entityPairs.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull(),
-                            entityPairs.firstOrNull { it.first == 11 }?.second?.toDoubleOrNull(),
-                            entityPairs.firstOrNull { it.first == 12 }?.second?.toDoubleOrNull(),
-                            entityPairs.firstOrNull { it.first == 13 }?.second?.toDoubleOrNull(),
-                        )
-                        val ys = listOfNotNull(
-                            entityPairs.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull(),
-                            entityPairs.firstOrNull { it.first == 21 }?.second?.toDoubleOrNull(),
-                            entityPairs.firstOrNull { it.first == 22 }?.second?.toDoubleOrNull(),
-                            entityPairs.firstOrNull { it.first == 23 }?.second?.toDoubleOrNull(),
-                        )
-                        if (xs.size >= 3 && ys.size >= 3 && lineKind == "COLUMN") {
-                            recordColumnBox(xs.min(), xs.max(), ys.min(), ys.max(), layer)
-                        }
-                    }
-                    "CIRCLE" -> {
-                        val cx = entityPairs.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull() ?: continue
-                        val cy = entityPairs.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull() ?: continue
-                        val r = entityPairs.firstOrNull { it.first == 40 }?.second?.toDoubleOrNull() ?: continue
-                        if (lineKind == "COLUMN" && r > 0.0) {
-                            recordColumnBox(cx - r, cx + r, cy - r, cy + r, layer)
-                        }
-                    }
-                    "INSERT" -> {
-                        val x = entityPairs.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull() ?: continue
-                        val y = entityPairs.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull() ?: continue
-                        val sx = abs(entityPairs.firstOrNull { it.first == 41 }?.second?.toDoubleOrNull() ?: 1.0).coerceAtLeast(0.01)
-                        val sy = abs(entityPairs.firstOrNull { it.first == 42 }?.second?.toDoubleOrNull() ?: 1.0).coerceAtLeast(0.01)
-                        val blockName = entityPairs.firstOrNull { it.first == 2 }?.second.orEmpty().uppercase(Locale.ROOT)
-                        if (lineKind == "COLUMN" || COLUMN_LAYER_KEYWORDS.any { blockName.contains(it) }) {
-                            val bInfo = blockSizes[blockName]
-                            val w = (bInfo?.width ?: 0.0) * sx
-                            val h = (bInfo?.height ?: 0.0) * sy
-                            if (w > 0.0 && h > 0.0) {
-                                rawColumnDims.add(max(w, h))
-                            }
-                            rawColumns.add(CadColumnPoint(x, y, w, h, layer, blockName))
-                        }
-                    }
-                    "TEXT", "MTEXT" -> {
-                        val str = entityPairs.firstOrNull { it.first == 1 }?.second?.trim()
-                        if (!str.isNullOrBlank() && textLabels.size < 20) {
-                            textLabels.add(str.take(20))
-                        }
-                    }
-                }
-            } else {
-                i++
-            }
-        }
-
-        // 4. Smart Unit Detection (or honor user-selected manual unit override!)
-        val primaryLines = allLines.filter { it.kind != "AXIS" && it.kind != "IGNORED" }.ifEmpty { allLines }
-        val segLengths = primaryLines
-            .map { hypot(it.x2 - it.x1, it.y2 - it.y1) }
-            .filter { it > 0.001 }
-            .sorted()
-        val p90SegRaw = percentile(segLengths, 0.90)
-        val medianColRaw = median(rawColumnDims)
-        val rawSpan = maxOf(
-            rawExtent(primaryLines, rawColumns).width,
-            rawExtent(primaryLines, rawColumns).height,
-        )
-
+        // 1. Multi-signal scoring unit detection (or honor explicit user choice)
         val (scaleToMeters, unitLabel) = if (forcedScaleToMeters != null) {
             when {
                 abs(forcedScaleToMeters - 1.0) < 1e-6 -> 1.0 to "متر (انتخاب دستی)"
@@ -479,16 +244,11 @@ object CadPlanParser {
                 else -> 0.001 to "میلی‌متر (انتخاب دستی)"
             }
         } else {
-            detectUnitSmart(
-                insUnits = insUnits,
-                medianColRaw = medianColRaw,
-                p90SegRaw = p90SegRaw,
-                rawSpan = rawSpan,
-            )
+            detectUnitByScoring(doc)
         }
 
-        // 5. Scale geometry to meters
-        val scaledLines = allLines.map {
+        // 2. Scale geometry to meters
+        val scaledLines = doc.lines.map {
             it.copy(
                 x1 = it.x1 * scaleToMeters,
                 y1 = it.y1 * scaleToMeters,
@@ -496,116 +256,81 @@ object CadPlanParser {
                 y2 = it.y2 * scaleToMeters,
             )
         }
-        val scaledRawCols = rawColumns.map {
-            val w = if (it.widthM > 0.0) (it.widthM * scaleToMeters).coerceIn(0.20, 1.80) else 0.40
-            val d = if (it.depthM > 0.0) (it.depthM * scaleToMeters).coerceIn(0.20, 1.80) else 0.40
-            it.copy(x = it.x * scaleToMeters, y = it.y * scaleToMeters, widthM = w, depthM = d)
+
+        // Reject absurdly huge boxes accidentally drawn on column layers (e.g. a 10m frame or 0.02m tick)
+        val validScaledCols = doc.columns.mapNotNull { col ->
+            val rawW = col.widthM * scaleToMeters
+            val rawD = col.depthM * scaleToMeters
+            val hasMeasuredSize = col.widthM > 0.0 && col.depthM > 0.0
+            if (hasMeasuredSize && (max(rawW, rawD) > 2.4 || min(rawW, rawD) < 0.08)) {
+                null
+            } else {
+                val w = if (hasMeasuredSize) rawW.coerceIn(0.15, 2.0) else 0.40
+                val d = if (hasMeasuredSize) rawD.coerceIn(0.15, 2.0) else 0.40
+                col.copy(
+                    x = col.x * scaleToMeters,
+                    y = col.y * scaleToMeters,
+                    widthM = w,
+                    depthM = d,
+                    // Mark whether size was truly measured so dedup prefers it
+                    label = if (hasMeasuredSize && col.label.isBlank()) "MEASURED" else col.label,
+                )
+            }
         }
 
-        // 6. Deduplicate overlapping columns
-        val allColumns = deduplicateColumns(scaledRawCols, toleranceM = 0.35)
-
-        // 7. Split into spatial clusters so multi-plan DXFs (multiple floors side-by-side) don't merge!
-        val focusColumns = selectPrimaryColumnCluster(allColumns)
-        val structuralNonAxisLines = scaledLines.filter { it.kind in setOf("BOUNDARY", "BEAM", "FOUNDATION", "WALL") }
-        val fallbackLines = scaledLines.filter { it.kind != "AXIS" && it.kind != "IGNORED" }
-
-        // Determine exact outer X × Y bounding rectangle WITHOUT subtracting anything!
-        val finalBounds: RectBounds
-        val areaSourceNote: String
-        var isWarning = false
+        // 3. Smart deduplication: keep measured real column sizes over placeholder INSERT centers
+        val allColumns = deduplicateColumns(validScaledCols, toleranceM = 0.25)
 
         val boundaryLines = scaledLines.filter { it.kind == "BOUNDARY" }
-        val colOuterBounds = if (focusColumns.size >= 2) {
-            RectBounds(
-                minX = focusColumns.minOf { it.x - it.widthM / 2.0 },
-                maxX = focusColumns.maxOf { it.x + it.widthM / 2.0 },
-                minY = focusColumns.minOf { it.y - it.depthM / 2.0 },
-                maxY = focusColumns.maxOf { it.y + it.depthM / 2.0 },
-            )
-        } else null
+        val beamLines = scaledLines.filter { it.kind == "BEAM" }
+        val foundLines = scaledLines.filter { it.kind == "FOUNDATION" }
+        val wallLines = scaledLines.filter { it.kind == "WALL" }
+        val axisLines = scaledLines.filter { it.kind == "AXIS" }
+        val fallbackLines = scaledLines.filter { it.kind != "AXIS" && it.kind != "IGNORED" }
 
-        val boundaryBounds = if (boundaryLines.size >= 3) {
-            val focused = if (colOuterBounds != null) {
-                linesNearBounds(boundaryLines, colOuterBounds, margin = 4.0)
-            } else {
-                selectPrimaryLineCluster(boundaryLines)
-            }
-            if (focused.size >= 3) {
-                val b = linesBounds(focused)
-                if (b.width >= 2.0 && b.height >= 2.0) b else null
-            } else null
-        } else null
-
-        val structLineBounds = if (structuralNonAxisLines.size >= 3) {
-            val focused = if (colOuterBounds != null) {
-                linesNearBounds(structuralNonAxisLines, colOuterBounds, margin = 4.0)
-            } else {
-                selectPrimaryLineCluster(structuralNonAxisLines)
-            }
-            if (focused.size >= 3) {
-                val b = linesBounds(focused)
-                if (b.width >= 2.0 && b.height >= 2.0) b else null
-            } else null
-        } else null
-
-        when {
-            boundaryBounds != null -> {
-                finalBounds = if (colOuterBounds != null) unionBounds(boundaryBounds, colOuterBounds) else boundaryBounds
-                areaSourceNote = "محدوده خارجی مرز/سقف و ستون‌ها (دقیق X×Y)"
-            }
-            colOuterBounds != null && colOuterBounds.width >= 2.0 && colOuterBounds.height >= 2.0 -> {
-                finalBounds = colOuterBounds
-                areaSourceNote = "لبه خارجی ستون‌ها (${focusColumns.size} ستون، دقیق X×Y)"
-            }
-            structLineBounds != null -> {
-                finalBounds = structLineBounds
-                areaSourceNote = "محدوده خارجی خطوط سازه‌ای (دقیق X×Y)"
-            }
-            else -> {
-                val primaryCluster = selectPrimaryLineCluster(fallbackLines.ifEmpty { scaledLines })
-                finalBounds = linesBounds(primaryCluster)
-                areaSourceNote = "محدوده خارجی پلان (بدون حذف کسر مساحت)"
-                if (finalBounds.area < 10.0 || finalBounds.area > 3000.0) {
-                    isWarning = true
-                }
-            }
+        val layerStats = buildString {
+            val parts = mutableListOf<String>()
+            if (allColumns.isNotEmpty()) parts.add("ستون: ${allColumns.size}")
+            if (beamLines.isNotEmpty()) parts.add("تیر: ${beamLines.size}")
+            if (boundaryLines.isNotEmpty()) parts.add("مرز/سقف: ${boundaryLines.size}")
+            if (wallLines.isNotEmpty()) parts.add("دیوار: ${wallLines.size}")
+            if (foundLines.isNotEmpty()) parts.add("فونداسیون: ${foundLines.size}")
+            if (axisLines.isNotEmpty()) parts.add("محور: ${axisLines.size}")
+            append(parts.joinToString(" | ").ifBlank { "خطوط عمومی: ${scaledLines.size}" })
         }
 
-        // Preserve exact DXF X (width) and Y (length) without swapping!
-        val planW = round2(finalBounds.width)
-        val planL = round2(finalBounds.height)
+        // 4. Build candidate plans (multi-plan sheets split intelligently!)
+        val candidates = buildPlanCandidates(
+            allColumns = allColumns,
+            scaledLines = scaledLines,
+            boundaryLines = boundaryLines,
+            beamLines = beamLines,
+            foundLines = foundLines,
+            wallLines = wallLines,
+            axisLines = axisLines,
+            fallbackLines = fallbackLines,
+        )
+
+        val primary = candidates.firstOrNull()
+        val planW = primary?.widthM ?: 0.0
+        val planL = primary?.lengthM ?: 0.0
         val exactAreaM2 = round2(planW * planL)
+        val colCount = primary?.columnCount ?: 0
+        val confidence = primary?.confidenceScore ?: 20
+        val confLabel = confidenceLabelOf(confidence)
+        val isWarning = !isSample && (planW > 120.0 || planL > 120.0 || exactAreaM2 < 9.0 || confidence < 50)
 
-        // Flag obviously suspicious dimensions so user knows to check unit chip
-        if (!isSample && (planW > 120.0 || planL > 120.0 || exactAreaM2 < 9.0)) {
-            isWarning = true
-        }
-
-        // 8. Bay counts from column X/Y coordinates
-        val xClusters = clusterCoords(focusColumns.map { it.x }, toleranceM = 0.45)
-        val yClusters = clusterCoords(focusColumns.map { it.y }, toleranceM = 0.45)
-        val detectedBaysX = if (xClusters.size >= 2) xClusters.size - 1 else 0
-        val detectedBaysY = if (yClusters.size >= 2) yClusters.size - 1 else 0
-
-        // 9. Beam length within focused plan
-        val focusedBeams = linesNearBounds(scaledLines.filter { it.kind == "BEAM" }, finalBounds, margin = 2.0)
-        val beamLengthM = deduplicatedLength(focusedBeams)
-
-        val previewLines = linesNearBounds(scaledLines, finalBounds, margin = 3.5).ifEmpty { scaledLines }
-        val multiPlanNote = if (allColumns.size > focusColumns.size && focusColumns.size >= 2) {
-            " (پلان اصلی از میان چند پلان در فایل تفکیک شد)"
-        } else ""
-
-        val msg = if (isSample) {
-            "پلان نمونه DXF (۱ طبقه، دهانه ۲×۳، ابعاد دقیق X×Y = 10.4×15.4 m، ستون‌ها: ۱۲ عدد) بارگذاری شد."
-        } else {
-            buildString {
-                append("ابعاد تشخیص‌داده‌شده: X=${String.format(Locale.US, "%.2f", planW)}m × Y=${String.format(Locale.US, "%.2f", planL)}m (مساحت ${String.format(Locale.US, "%.1f", exactAreaM2)} m²) | ${focusColumns.size} ستون.$multiPlanNote")
-                append(" روش: $areaSourceNote.")
-                if (isWarning) append(" در صورت تفاوت واحد، یکی از دکمه‌های متر/سانتی‌متر/میلی‌متر را بزنید.")
-            }
-        }
+        val msg = buildStatusMessage(
+            isSample = isSample,
+            planW = planW,
+            planL = planL,
+            exactAreaM2 = exactAreaM2,
+            colCount = colCount,
+            candidateCount = candidates.size,
+            areaSourceNote = primary?.sourceNoteFa ?: "محدوده خارجی پلان",
+            confidenceLabel = confLabel,
+            isWarning = isWarning,
+        )
 
         return CadPlanData(
             fileName = fileName,
@@ -614,124 +339,428 @@ object CadPlanParser {
             dwgVersionCode = "DXF",
             dwgVersionLabel = if (isSample) "پلان نمونه استاندارد (DXF)" else "AutoCAD ASCII DXF",
             detectedUnit = unitLabel,
-            layers = layers.toList(),
-            detectedTokens = textLabels,
-            entityCount = entityCount,
-            detectedColumnCount = focusColumns.size,
+            layers = doc.layers,
+            detectedTokens = doc.textLabels,
+            entityCount = doc.entityCount,
+            detectedColumnCount = colCount,
             planWidthM = planW,
             planLengthM = planL,
             detectedAreaM2 = exactAreaM2,
-            detectedBaysX = detectedBaysX,
-            detectedBaysY = detectedBaysY,
-            areaSourceNote = areaSourceNote,
-            beamTotalLengthM = round2(beamLengthM),
-            lines = previewLines,
-            columns = focusColumns,
+            detectedBaysX = primary?.baysX ?: 0,
+            detectedBaysY = primary?.baysY ?: 0,
+            areaSourceNote = primary?.sourceNoteFa ?: "",
+            beamTotalLengthM = primary?.beamTotalLengthM ?: 0.0,
+            lines = primary?.lines ?: scaledLines,
+            columns = primary?.columns ?: emptyList(),
             statusMessage = msg,
             isWarning = isWarning,
+            confidenceScore = confidence,
+            confidenceLabel = confLabel,
+            detectedLayerStats = layerStats,
+            candidatePlans = candidates,
+            selectedCandidateIndex = 0,
+            detectionSources = primary?.boundsOptions ?: emptyList(),
+            selectedSourceKey = primary?.selectedSourceKey ?: "",
         )
     }
 
-    private fun parseBlockSizes(pairs: List<Pair<Int, String>>): Map<String, BlockInfo> {
-        val result = mutableMapOf<String, BlockInfo>()
-        var inBlocks = false
-        var i = 0
-        while (i < pairs.size) {
-            val (c, v) = pairs[i]
-            if (c == 2 && v.equals("BLOCKS", ignoreCase = true)) {
-                inBlocks = true
-                i++
-                continue
-            }
-            if (inBlocks && c == 0 && v.equals("ENDSEC", ignoreCase = true)) break
-            if (!inBlocks) {
-                i++
-                continue
-            }
-            if (c == 0 && v.equals("BLOCK", ignoreCase = true)) {
-                var blockName = ""
-                val xs = mutableListOf<Double>()
-                val ys = mutableListOf<Double>()
-                i++
-                var inBlockHeader = true
-                while (i < pairs.size) {
-                    val (bc, bv) = pairs[i]
-                    if (bc == 0) {
-                        inBlockHeader = false
-                        if (bv.equals("ENDBLK", ignoreCase = true)) {
-                            i++
-                            break
-                        }
-                    } else if (inBlockHeader && bc == 2) {
-                        blockName = bv.uppercase(Locale.ROOT)
-                    } else if (!inBlockHeader) {
-                        when (bc) {
-                            10, 11, 12, 13 -> bv.toDoubleOrNull()?.let { xs.add(it) }
-                            20, 21, 22, 23 -> bv.toDoubleOrNull()?.let { ys.add(it) }
+    private fun buildPlanCandidates(
+        allColumns: List<CadColumnPoint>,
+        scaledLines: List<CadLine>,
+        boundaryLines: List<CadLine>,
+        beamLines: List<CadLine>,
+        foundLines: List<CadLine>,
+        wallLines: List<CadLine>,
+        axisLines: List<CadLine>,
+        fallbackLines: List<CadLine>,
+    ): List<CadPlanCandidate> {
+        val structuralLines = beamLines + foundLines
+        val rawCandidates = mutableListOf<CadPlanCandidate>()
+
+        if (allColumns.size >= 2) {
+            val colClusters = clusterColumnsAdaptive(allColumns)
+            val usableClusters = colClusters.filter { it.size >= 2 }
+                .ifEmpty { listOf(allColumns) }
+
+            usableClusters.forEachIndexed { idx, cols ->
+                val colBounds = columnsOuterBounds(cols)
+                if (colBounds.width < 1.5 && colBounds.height < 1.5) return@forEachIndexed
+
+                val options = mutableListOf<CadBoundsOption>()
+                val colOpt = toBoundsOption("col_outer", "لبه خارجی ستون‌ها (${cols.size} ستون)", colBounds)
+                options.add(colOpt)
+
+                // Check tight SLAB/BOUNDARY wrapper around this column cluster (balconies/cantilevers up to 3.8m)
+                val nearbyBoundary = linesInsideTightMargin(boundaryLines, colBounds, margin = 4.0)
+                if (nearbyBoundary.size >= 3) {
+                    val bb = linesBounds(nearbyBoundary)
+                    if (isPlausibleEnvelopeAround(bb, colBounds)) {
+                        val union = unionBounds(bb, colBounds)
+                        if (abs(union.width - colBounds.width) >= 0.08 || abs(union.height - colBounds.height) >= 0.08) {
+                            options.add(toBoundsOption("boundary_union", "مرز سقف/کنسول + ستون‌ها", union))
                         }
                     }
-                    i++
                 }
-                if (blockName.isNotBlank() && xs.size >= 2 && ys.size >= 2) {
-                    val w = xs.max() - xs.min()
-                    val h = ys.max() - ys.min()
-                    if (w > 0.0 && h > 0.0) {
-                        result[blockName] = BlockInfo(w, h)
+
+                // Check structural beams/foundation tight around this column cluster
+                val nearbyStruct = linesInsideTightMargin(structuralLines, colBounds, margin = 2.5)
+                if (nearbyStruct.size >= 3) {
+                    val sb = linesBounds(nearbyStruct)
+                    if (isPlausibleEnvelopeAround(sb, colBounds)) {
+                        val union = unionBounds(sb, colBounds)
+                        if (abs(union.width - colBounds.width) >= 0.08 || abs(union.height - colBounds.height) >= 0.08) {
+                            options.add(toBoundsOption("struct_union", "تیر/فونداسیون + ستون‌ها", union))
+                        }
                     }
                 }
-            } else {
-                i++
+
+                // Check exterior walls tight around this column cluster
+                val nearbyWalls = linesInsideTightMargin(wallLines, colBounds, margin = 3.2)
+                if (nearbyWalls.size >= 4) {
+                    val wb = linesBounds(nearbyWalls)
+                    if (isPlausibleEnvelopeAround(wb, colBounds)) {
+                        val union = unionBounds(wb, colBounds)
+                        if (abs(union.width - colBounds.width) >= 0.12 || abs(union.height - colBounds.height) >= 0.12) {
+                            options.add(toBoundsOption("walls_union", "دیوارهای خارجی + ستون‌ها", union))
+                        }
+                    }
+                }
+
+                // Default choice: outer column faces unless a very tight slab/boundary matches cleanly
+                val defaultOpt = options.firstOrNull { it.key == "col_outer" } ?: options.first()
+                val activeBounds = RectBounds(defaultOpt.minX, defaultOpt.maxX, defaultOpt.minY, defaultOpt.maxY)
+
+                val xClusters = clusterCoords(cols.map { it.x }, toleranceM = 0.45)
+                val yClusters = clusterCoords(cols.map { it.y }, toleranceM = 0.45)
+                val baysX = if (xClusters.size >= 2) xClusters.size - 1 else 0
+                val baysY = if (yClusters.size >= 2) yClusters.size - 1 else 0
+
+                val previewMargin = max(3.5, max(activeBounds.width, activeBounds.height) * 0.15)
+                val previewLines = linesNearBounds(scaledLines, activeBounds, margin = previewMargin)
+                val focusedBeams = linesNearBounds(beamLines, activeBounds, margin = 2.0)
+                val beamLen = round2(deduplicatedLength(focusedBeams))
+
+                val score = scoreColumnCandidate(
+                    cols = cols,
+                    baysX = baysX,
+                    baysY = baysY,
+                    bounds = activeBounds,
+                    hasBoundary = nearbyBoundary.size >= 3,
+                    hasBeams = focusedBeams.size >= 2,
+                    hasWalls = nearbyWalls.size >= 4,
+                    hasAxes = linesNearBounds(axisLines, activeBounds, margin = 3.0).size >= 2,
+                )
+
+                rawCandidates.add(
+                    CadPlanCandidate(
+                        id = idx,
+                        titleFa = "پلان ${idx + 1}",
+                        widthM = defaultOpt.widthM,
+                        lengthM = defaultOpt.lengthM,
+                        areaM2 = defaultOpt.areaM2,
+                        columnCount = cols.size,
+                        baysX = baysX,
+                        baysY = baysY,
+                        beamTotalLengthM = beamLen,
+                        confidenceScore = score,
+                        sourceNoteFa = defaultOpt.labelFa,
+                        selectedSourceKey = defaultOpt.key,
+                        boundsOptions = options,
+                        lines = previewLines,
+                        columns = cols,
+                        minX = activeBounds.minX,
+                        maxX = activeBounds.maxX,
+                        minY = activeBounds.minY,
+                        maxY = activeBounds.maxY,
+                    )
+                )
             }
         }
-        return result
+
+        // If no column candidates were found, fall back smartly to BOUNDARY -> BEAM/FOUND -> WALL -> AXIS GRID -> GENERAL LINES
+        if (rawCandidates.isEmpty()) {
+            val axisGridBounds = computeAxisIntersectionBounds(axisLines)
+
+            val candidateGroups: List<Triple<String, String, List<CadLine>>> = when {
+                boundaryLines.size >= 3 -> clusterLinesAdaptive(boundaryLines).mapIndexed { i, grp ->
+                    Triple("boundary_only", "مرز/دال سقف ${if (i > 0) "(${i + 1})" else ""}".trim(), grp)
+                }
+                structuralLines.size >= 3 -> clusterLinesAdaptive(structuralLines).mapIndexed { i, grp ->
+                    Triple("struct_only", "خطوط تیر/فونداسیون ${if (i > 0) "(${i + 1})" else ""}".trim(), grp)
+                }
+                wallLines.size >= 4 -> clusterLinesAdaptive(wallLines).mapIndexed { i, grp ->
+                    Triple("walls_only", "دیوارهای معماری ${if (i > 0) "(${i + 1})" else ""}".trim(), grp)
+                }
+                fallbackLines.isNotEmpty() -> {
+                    val cleaned = rejectEnclosingFrameLines(fallbackLines)
+                    clusterLinesAdaptive(cleaned).mapIndexed { i, grp ->
+                        Triple("all_lines", "محدوده خارجی پلان ${if (i > 0) "(${i + 1})" else ""}".trim(), grp)
+                    }
+                }
+                else -> emptyList()
+            }
+
+            candidateGroups.forEachIndexed { idx, (key, label, grp) ->
+                val b = linesBounds(grp)
+                if (b.width < 1.5 || b.height < 1.5) return@forEachIndexed
+
+                val options = mutableListOf<CadBoundsOption>()
+                options.add(toBoundsOption(key, "$label (دقیق X×Y)", b))
+
+                // Offer axis-grid intersection bounds if close to this plan
+                if (axisGridBounds != null && boundsOverlapOrNear(axisGridBounds, b, 4.0)) {
+                    val ab = axisGridBounds
+                    if (ab.width >= 2.0 && ab.height >= 2.0 && (abs(ab.width - b.width) >= 0.1 || abs(ab.height - b.height) >= 0.1)) {
+                        options.add(toBoundsOption("axis_grid", "تقاطع محورهای سازه‌ای", ab))
+                    }
+                }
+
+                // Offer walls/structural overlay if present
+                if (key != "walls_only" && wallLines.size >= 4) {
+                    val nw = linesInsideTightMargin(wallLines, b, margin = 3.0)
+                    if (nw.size >= 4) {
+                        val wb = linesBounds(nw)
+                        if (isPlausibleEnvelopeAround(wb, b) && (abs(wb.width - b.width) >= 0.1 || abs(wb.height - b.height) >= 0.1)) {
+                            options.add(toBoundsOption("walls_only", "دیوارهای خارجی پلان", wb))
+                        }
+                    }
+                }
+
+                val defaultOpt = options.first()
+                val previewLines = linesNearBounds(scaledLines, b, margin = 3.5).ifEmpty { grp }
+                val focusedBeams = linesNearBounds(beamLines, b, margin = 2.0)
+                val baysX = countAxisSpans(axisLines, b, horizontal = false)
+                val baysY = countAxisSpans(axisLines, b, horizontal = true)
+                val score = scoreLineCandidate(
+                    key = key,
+                    lineCount = grp.size,
+                    bounds = b,
+                    hasAxes = baysX > 0 && baysY > 0,
+                )
+
+                rawCandidates.add(
+                    CadPlanCandidate(
+                        id = idx,
+                        titleFa = "پلان ${idx + 1}",
+                        widthM = defaultOpt.widthM,
+                        lengthM = defaultOpt.lengthM,
+                        areaM2 = defaultOpt.areaM2,
+                        columnCount = 0,
+                        baysX = baysX,
+                        baysY = baysY,
+                        beamTotalLengthM = round2(deduplicatedLength(focusedBeams)),
+                        confidenceScore = score,
+                        sourceNoteFa = defaultOpt.labelFa,
+                        selectedSourceKey = defaultOpt.key,
+                        boundsOptions = options,
+                        lines = previewLines,
+                        columns = emptyList(),
+                        minX = b.minX,
+                        maxX = b.maxX,
+                        minY = b.minY,
+                        maxY = b.maxY,
+                    )
+                )
+            }
+
+            if (rawCandidates.isEmpty() && axisGridBounds != null) {
+                val opt = toBoundsOption("axis_grid", "تقاطع محورهای سازه‌ای (دقیق X×Y)", axisGridBounds)
+                rawCandidates.add(
+                    CadPlanCandidate(
+                        id = 0,
+                        titleFa = "پلان 1",
+                        widthM = opt.widthM,
+                        lengthM = opt.lengthM,
+                        areaM2 = opt.areaM2,
+                        columnCount = 0,
+                        baysX = countAxisSpans(axisLines, axisGridBounds, horizontal = false),
+                        baysY = countAxisSpans(axisLines, axisGridBounds, horizontal = true),
+                        beamTotalLengthM = 0.0,
+                        confidenceScore = 62,
+                        sourceNoteFa = opt.labelFa,
+                        selectedSourceKey = opt.key,
+                        boundsOptions = listOf(opt),
+                        lines = linesNearBounds(scaledLines, axisGridBounds, margin = 4.0).ifEmpty { axisLines },
+                        columns = emptyList(),
+                        minX = axisGridBounds.minX,
+                        maxX = axisGridBounds.maxX,
+                        minY = axisGridBounds.minY,
+                        maxY = axisGridBounds.maxY,
+                    )
+                )
+            }
+        }
+
+        // Sort best-scoring structural plan first, re-index display titles cleanly
+        return rawCandidates
+            .sortedWith(compareByDescending<CadPlanCandidate> { it.confidenceScore }.thenByDescending { it.columnCount }.thenByDescending { it.areaM2 })
+            .take(8)
+            .mapIndexed { idx, c ->
+                c.copy(
+                    id = idx,
+                    titleFa = "پلان ${idx + 1}",
+                )
+            }
     }
 
-    private fun detectUnitSmart(
-        insUnits: Int,
-        medianColRaw: Double?,
-        p90SegRaw: Double?,
-        rawSpan: Double,
-    ): Pair<Double, String> {
-        val inferred: Pair<Double, String>? = when {
-            medianColRaw != null && medianColRaw in 0.15..1.8 -> 1.0 to "متر (از ابعاد ستون)"
-            medianColRaw != null && medianColRaw in 15.0..180.0 -> 0.01 to "سانتی‌متر (از ابعاد ستون)"
-            medianColRaw != null && medianColRaw in 150.0..1800.0 -> 0.001 to "میلی‌متر (از ابعاد ستون)"
-            p90SegRaw != null && p90SegRaw in 2.0..28.0 -> 1.0 to "متر (از طول دهانه)"
-            p90SegRaw != null && p90SegRaw in 200.0..2800.0 -> 0.01 to "سانتی‌متر (از طول دهانه)"
-            p90SegRaw != null && p90SegRaw in 2000.0..28000.0 -> 0.001 to "میلی‌متر (از طول دهانه)"
+    /**
+     * Multi-signal unit detector that scores candidate scales (m, cm, mm, and $INSUNITS if inch/foot)
+     * against physical engineering priors: column size, nearest-neighbor bay spacing, structural
+     * segment p90, and axis length p90. $INSUNITS acts as a tie-breaker rather than a blind override.
+     */
+    private fun detectUnitByScoring(doc: DxfRawDocument): Pair<Double, String> {
+        val primaryLines = doc.lines.filter { it.kind != "AXIS" && it.kind != "IGNORED" }.ifEmpty { doc.lines }
+        val segLengths = primaryLines
+            .map { hypot(it.x2 - it.x1, it.y2 - it.y1) }
+            .filter { it > 1e-4 }
+            .sorted()
+        val p90Seg = percentile(segLengths, 0.90)
+        val p50Seg = percentile(segLengths, 0.50)
+
+        val axisLengths = doc.lines
+            .filter { it.kind == "AXIS" }
+            .map { hypot(it.x2 - it.x1, it.y2 - it.y1) }
+            .filter { it > 1e-4 }
+            .sorted()
+        val p90Axis = percentile(axisLengths, 0.90)
+
+        val colDims = doc.rawColumnDims.filter { it > 1e-4 }.sorted()
+        val medColDim = median(colDims)
+
+        // Raw nearest-neighbor column spacing
+        val colCenters = doc.columns.map { it.x to it.y }
+        val nnDists = if (colCenters.size >= 2 && colCenters.size <= 600) {
+            colCenters.mapIndexedNotNull { i, (xi, yi) ->
+                var best = Double.POSITIVE_INFINITY
+                for (j in colCenters.indices) {
+                    if (i == j) continue
+                    val d = hypot(xi - colCenters[j].first, yi - colCenters[j].second)
+                    if (d > 1e-3 && d < best) best = d
+                }
+                if (best.isFinite()) best else null
+            }.filter { it > (medColDim ?: 0.0) * 1.5 }.sorted()
+        } else emptyList()
+        val medNN = median(nnDists)
+
+        val extent = rawExtent(primaryLines, doc.columns)
+        val rawSpan = max(extent.width, extent.height)
+
+        val headerScale: Pair<Double, String>? = when (doc.insUnits) {
+            4 -> 0.001 to "میلی‌متر"
+            5 -> 0.01 to "سانتی‌متر"
+            6 -> 1.0 to "متر"
+            1 -> 0.0254 to "اینچ"
+            2 -> 0.3048 to "فوت"
             else -> null
         }
 
-        val headerScale: Pair<Double, String>? = when (insUnits) {
-            4 -> 0.001 to "میلی‌متر (هدر DXF)"
-            5 -> 0.01 to "سانتی‌متر (هدر DXF)"
-            6 -> 1.0 to "متر (هدر DXF)"
-            1 -> 0.0254 to "اینچ (هدر DXF)"
-            2 -> 0.3048 to "فوت (هدر DXF)"
-            else -> null
+        val candidates = linkedMapOf(
+            1.0 to "متر",
+            0.01 to "سانتی‌متر",
+            0.001 to "میلی‌متر",
+        )
+        if (headerScale != null && candidates.keys.none { abs(it - headerScale.first) < 1e-6 }) {
+            candidates[headerScale.first] = headerScale.second
         }
 
-        if (headerScale != null) {
-            val scaledSpan = rawSpan * headerScale.first
-            if (scaledSpan in 3.0..160.0 || inferred == null) {
-                return headerScale
+        var bestScale = 1.0
+        var bestLabel = "متر"
+        var bestScore = Int.MIN_VALUE
+        var bestReason = "خودکار"
+
+        for ((scale, name) in candidates) {
+            var score = 0
+            val reasons = mutableListOf<String>()
+
+            if (medColDim != null) {
+                val c = medColDim * scale
+                val colPts = when {
+                    c in 0.25..0.75 -> 55
+                    c in 0.18..1.20 -> 42
+                    c in 0.12..1.80 -> 20
+                    else -> -25
+                }
+                score += colPts
+                if (colPts >= 40) reasons.add("ابعاد ستون")
             }
-            return inferred.first to "${inferred.second} (اصلاح هدر)"
+
+            if (medNN != null) {
+                val nn = medNN * scale
+                val nnPts = when {
+                    nn in 2.6..8.5 -> 32
+                    nn in 1.8..14.0 -> 22
+                    nn in 1.0..20.0 -> 6
+                    else -> -12
+                }
+                score += nnPts
+                if (nnPts >= 22) reasons.add("فاصله ستون‌ها")
+            }
+
+            if (p90Seg != null) {
+                val s90 = p90Seg * scale
+                val sPts = when {
+                    s90 in 3.0..18.0 -> 30
+                    s90 in 1.8..32.0 -> 18
+                    s90 in 0.9..55.0 -> 4
+                    else -> -10
+                }
+                score += sPts
+                if (sPts >= 18) reasons.add("طول دهانه‌ها")
+            }
+
+            if (p50Seg != null) {
+                val s50 = p50Seg * scale
+                if (s50 in 0.20..6.0) score += 8
+            }
+
+            if (p90Axis != null) {
+                val ax = p90Axis * scale
+                if (ax in 6.0..45.0) score += 16
+                else if (ax in 3.5..90.0) score += 6
+            }
+
+            val scaledSpan = rawSpan * scale
+            if (scaledSpan in 5.0..95.0) score += 12
+            else if (scaledSpan in 2.5..220.0) score += 4
+            else if (scaledSpan > 1500.0 || scaledSpan < 1.0) score -= 20
+
+            val matchesHeader = headerScale != null && abs(scale - headerScale.first) < 1e-6
+            if (matchesHeader) {
+                // Header acts as a helpful tie-breaker without overriding clear geometry evidence
+                score += 18
+                reasons.add("هدر DXF")
+            }
+
+            if (score > bestScore) {
+                bestScore = score
+                bestScale = scale
+                bestLabel = name
+                bestReason = reasons.firstOrNull() ?: "هوشمند"
+            }
         }
 
-        if (inferred != null) return inferred
-
-        return when {
-            rawSpan > 2500.0 -> 0.001 to "میلی‌متر (خودکار)"
-            rawSpan > 90.0 -> 0.01 to "سانتی‌متر (خودکار)"
-            else -> 1.0 to "متر (خودکار)"
-        }
+        return bestScale to "$bestLabel ($bestReason)"
     }
 
-    private fun selectPrimaryColumnCluster(cols: List<CadColumnPoint>): List<CadColumnPoint> {
-        if (cols.size <= 3) return cols
-        // Connected components within 18m gap so wide 10-16m spans stay unified in one building plan
-        val gap = 18.0
+    private fun clusterColumnsAdaptive(cols: List<CadColumnPoint>): List<List<CadColumnPoint>> {
+        if (cols.size <= 3) return listOf(cols)
+
+        // Nearest-neighbor spacing tells us the building's typical bay width!
+        val nnDists = cols.mapIndexedNotNull { i, c ->
+            var best = Double.POSITIVE_INFINITY
+            for (j in cols.indices) {
+                if (i == j) continue
+                val d = hypot(c.x - cols[j].x, c.y - cols[j].y)
+                if (d > 0.5 && d < best) best = d
+            }
+            if (best.isFinite()) best else null
+        }.sorted()
+
+        val medianNN = median(nnDists) ?: 5.0
+        val p75NN = percentile(nnDists, 0.75) ?: medianNN
+        // Gap must stay larger than widest typical bay in one building, but smaller than gap between side-by-side floors
+        val adaptiveGap = max(medianNN * 1.9, p75NN * 1.45).coerceIn(7.5, 16.0)
+
         val visited = BooleanArray(cols.size)
         val clusters = mutableListOf<List<CadColumnPoint>>()
         for (start in cols.indices) {
@@ -746,7 +775,7 @@ object CadPlanParser {
                 for (next in cols.indices) {
                     if (!visited[next]) {
                         val dist = hypot(cols[curr].x - cols[next].x, cols[curr].y - cols[next].y)
-                        if (dist <= gap) {
+                        if (dist <= adaptiveGap) {
                             visited[next] = true
                             queue.add(next)
                         }
@@ -755,17 +784,13 @@ object CadPlanParser {
             }
             clusters.add(group)
         }
-        val substantialPlans = clusters.filter { it.size >= 4 }
-        return if (substantialPlans.size >= 2) {
-            substantialPlans.maxByOrNull { it.size } ?: cols
-        } else {
-            cols
-        }
+        val substantial = clusters.filter { it.size >= 3 }
+        return if (substantial.size >= 2) substantial else clusters
     }
 
-    private fun selectPrimaryLineCluster(lines: List<CadLine>): List<CadLine> {
-        if (lines.size <= 6) return lines
-        val gap = 10.0
+    private fun clusterLinesAdaptive(lines: List<CadLine>): List<List<CadLine>> {
+        if (lines.size <= 6) return listOf(lines)
+        val gap = 6.5
         val visited = BooleanArray(lines.size)
         val clusters = mutableListOf<List<CadLine>>()
         for (start in lines.indices) {
@@ -785,7 +810,12 @@ object CadPlanParser {
                         val ln = lines[next]
                         val nx = (ln.x1 + ln.x2) / 2.0
                         val ny = (ln.y1 + ln.y2) / 2.0
-                        if (hypot(cx - nx, cy - ny) <= gap) {
+                        val dist = hypot(cx - nx, cy - ny)
+                        val nearEnd = hypot(lc.x1 - ln.x1, lc.y1 - ln.y1) <= 2.5 ||
+                            hypot(lc.x2 - ln.x2, lc.y2 - ln.y2) <= 2.5 ||
+                            hypot(lc.x1 - ln.x2, lc.y1 - ln.y2) <= 2.5 ||
+                            hypot(lc.x2 - ln.x1, lc.y2 - ln.y1) <= 2.5
+                        if (dist <= gap || nearEnd) {
                             visited[next] = true
                             queue.add(next)
                         }
@@ -794,21 +824,168 @@ object CadPlanParser {
             }
             clusters.add(group)
         }
-        // Prefer cluster with largest bounding area among reasonable ones, weighted by segment count
-        return clusters.maxByOrNull { grp ->
+        // Filter tiny stray annotation/symbol fragments
+        val meaningful = clusters.filter { grp ->
             val b = linesBounds(grp)
-            grp.size * (if (b.width >= 2.0 && b.height >= 2.0) 10 else 1)
-        } ?: lines
+            grp.size >= 3 && b.width >= 2.0 && b.height >= 2.0
+        }
+        return meaningful.ifEmpty { clusters }
+    }
+
+    /** Removes giant outer border lines (e.g. a sheet frame drawn on layer 0) that are far larger than the real plan. */
+    private fun rejectEnclosingFrameLines(lines: List<CadLine>): List<CadLine> {
+        if (lines.size < 16) return lines
+        val lens = lines.map { hypot(it.x2 - it.x1, it.y2 - it.y1) }.sorted()
+        val p90 = percentile(lens, 0.90) ?: return lines
+        val suspiciousLen = max(p90 * 3.5, 45.0)
+        val filtered = lines.filter { hypot(it.x2 - it.x1, it.y2 - it.y1) <= suspiciousLen }
+        return if (filtered.size >= lines.size * 0.6) filtered else lines
+    }
+
+    private fun computeAxisIntersectionBounds(axisLines: List<CadLine>): RectBounds? {
+        if (axisLines.size < 4) return null
+        val hYs = mutableListOf<Double>()
+        val vXs = mutableListOf<Double>()
+        for (l in axisLines) {
+            val dx = abs(l.x2 - l.x1)
+            val dy = abs(l.y2 - l.y1)
+            val len = hypot(dx, dy)
+            if (len < 2.0) continue
+            if (dy <= len * 0.08) hYs.add((l.y1 + l.y2) / 2.0)
+            else if (dx <= len * 0.08) vXs.add((l.x1 + l.x2) / 2.0)
+        }
+        val xs = clusterCoords(vXs, toleranceM = 0.40)
+        val ys = clusterCoords(hYs, toleranceM = 0.40)
+        if (xs.size < 2 || ys.size < 2) return null
+        val b = RectBounds(xs.first(), xs.last(), ys.first(), ys.last())
+        return if (b.width in 2.0..120.0 && b.height in 2.0..120.0) b else null
+    }
+
+    private fun countAxisSpans(axisLines: List<CadLine>, bounds: RectBounds, horizontal: Boolean): Int {
+        val nearby = linesNearBounds(axisLines, bounds, margin = 4.0)
+        val coords = mutableListOf<Double>()
+        for (l in nearby) {
+            val dx = abs(l.x2 - l.x1)
+            val dy = abs(l.y2 - l.y1)
+            val len = hypot(dx, dy)
+            if (len < 2.0) continue
+            if (horizontal && dy <= len * 0.08) coords.add((l.y1 + l.y2) / 2.0)
+            else if (!horizontal && dx <= len * 0.08) coords.add((l.x1 + l.x2) / 2.0)
+        }
+        val clustered = clusterCoords(coords, toleranceM = 0.45)
+        return if (clustered.size >= 2) clustered.size - 1 else 0
+    }
+
+    private fun scoreColumnCandidate(
+        cols: List<CadColumnPoint>,
+        baysX: Int,
+        baysY: Int,
+        bounds: RectBounds,
+        hasBoundary: Boolean,
+        hasBeams: Boolean,
+        hasWalls: Boolean,
+        hasAxes: Boolean,
+    ): Int {
+        var score = 40
+        // Number of columns
+        score += min(28, cols.size * 2)
+        // Grid regularity bonus: in a real building, cols ≈ (baysX+1)*(baysY+1)
+        if (baysX >= 1 && baysY >= 1) {
+            val gridCap = (baysX + 1) * (baysY + 1)
+            val fillRatio = cols.size.toDouble() / gridCap.toDouble()
+            if (fillRatio in 0.55..1.15) score += 16
+            else if (fillRatio in 0.35..1.3) score += 8
+        }
+        // Typical building area plausibility
+        val area = bounds.area
+        if (area in 25.0..2500.0) score += 10
+        else if (area in 12.0..5000.0) score += 4
+        else score -= 18
+        // Reasonable aspect ratio
+        val aspect = max(bounds.width, bounds.height) / max(0.5, min(bounds.width, bounds.height))
+        if (aspect <= 4.5) score += 6
+        else if (aspect > 8.0) score -= 12
+        // Corroborating structural elements
+        if (hasBoundary) score += 5
+        if (hasBeams) score += 5
+        if (hasWalls) score += 3
+        if (hasAxes) score += 4
+        return score.coerceIn(10, 99)
+    }
+
+    private fun scoreLineCandidate(
+        key: String,
+        lineCount: Int,
+        bounds: RectBounds,
+        hasAxes: Boolean,
+    ): Int {
+        var score = when (key) {
+            "boundary_only" -> 58
+            "struct_only" -> 54
+            "walls_only" -> 48
+            else -> 34
+        }
+        val area = bounds.area
+        if (area in 25.0..2500.0) score += 12
+        else if (area in 12.0..5000.0) score += 4
+        else score -= 15
+        if (lineCount in 4..600) score += 8
+        if (hasAxes) score += 8
+        return score.coerceIn(10, 88)
+    }
+
+    private fun confidenceLabelOf(score: Int): String = when {
+        score >= 78 -> "بالا"
+        score >= 52 -> "متوسط"
+        else -> "نیازمند بررسی"
+    }
+
+    private fun columnsOuterBounds(cols: List<CadColumnPoint>): RectBounds = RectBounds(
+        minX = cols.minOf { it.x - it.widthM / 2.0 },
+        maxX = cols.maxOf { it.x + it.widthM / 2.0 },
+        minY = cols.minOf { it.y - it.depthM / 2.0 },
+        maxY = cols.maxOf { it.y + it.depthM / 2.0 },
+    )
+
+    private fun toBoundsOption(key: String, labelFa: String, b: RectBounds): CadBoundsOption {
+        val w = round2(b.width)
+        val l = round2(b.height)
+        return CadBoundsOption(
+            key = key,
+            labelFa = labelFa,
+            widthM = w,
+            lengthM = l,
+            areaM2 = round2(w * l),
+            minX = b.minX,
+            maxX = b.maxX,
+            minY = b.minY,
+            maxY = b.maxY,
+        )
+    }
+
+    /** Returns true only if candidate envelope tightly wraps the core building (rejects giant site/title borders). */
+    private fun isPlausibleEnvelopeAround(envelope: RectBounds, core: RectBounds): Boolean {
+        val maxExtraW = max(8.0, core.width * 0.75)
+        val maxExtraH = max(8.0, core.height * 0.75)
+        return envelope.width >= 2.0 &&
+            envelope.height >= 2.0 &&
+            envelope.width <= core.width + maxExtraW &&
+            envelope.height <= core.height + maxExtraH
+    }
+
+    private fun boundsOverlapOrNear(a: RectBounds, b: RectBounds, margin: Double): Boolean {
+        val ae = a.expand(margin)
+        return ae.minX <= b.maxX && ae.maxX >= b.minX && ae.minY <= b.maxY && ae.maxY >= b.minY
+    }
+
+    private fun linesInsideTightMargin(lines: List<CadLine>, bounds: RectBounds, margin: Double): List<CadLine> {
+        val box = bounds.expand(margin)
+        return lines.filter { box.containsPoint(it.x1, it.y1) && box.containsPoint(it.x2, it.y2) }
     }
 
     private fun linesNearBounds(lines: List<CadLine>, bounds: RectBounds, margin: Double): List<CadLine> {
-        val minX = bounds.minX - margin
-        val maxX = bounds.maxX + margin
-        val minY = bounds.minY - margin
-        val maxY = bounds.maxY + margin
-        return lines.filter { l ->
-            l.x1 in minX..maxX && l.y1 in minY..maxY && l.x2 in minX..maxX && l.y2 in minY..maxY
-        }
+        val box = bounds.expand(margin)
+        return lines.filter { box.containsPoint(it.x1, it.y1) && box.containsPoint(it.x2, it.y2) }
     }
 
     private fun linesBounds(lines: List<CadLine>): RectBounds {
@@ -851,20 +1028,28 @@ object CadPlanParser {
         return RectBounds(minX, maxX, minY, maxY)
     }
 
-    private fun unionBounds(a: RectBounds, b: RectBounds): RectBounds {
-        return RectBounds(
-            minX = min(a.minX, b.minX),
-            maxX = max(a.maxX, b.maxX),
-            minY = min(a.minY, b.minY),
-            maxY = max(a.maxY, b.maxY),
-        )
-    }
+    private fun unionBounds(a: RectBounds, b: RectBounds): RectBounds = RectBounds(
+        minX = min(a.minX, b.minX),
+        maxX = max(a.maxX, b.maxX),
+        minY = min(a.minY, b.minY),
+        maxY = max(a.maxY, b.maxY),
+    )
 
     private fun deduplicateColumns(cols: List<CadColumnPoint>, toleranceM: Double): List<CadColumnPoint> {
         val result = mutableListOf<CadColumnPoint>()
         for (c in cols) {
-            val dup = result.any { hypot(it.x - c.x, it.y - c.y) <= toleranceM }
-            if (!dup) result.add(c)
+            val existingIdx = result.indexOfFirst { hypot(it.x - c.x, it.y - c.y) <= toleranceM }
+            if (existingIdx < 0) {
+                result.add(c)
+            } else {
+                // Prefer a column with a truly measured box size over a default 0.40 placeholder
+                val existing = result[existingIdx]
+                val existingMeasured = existing.label == "MEASURED" || existing.label == "RECT"
+                val newMeasured = c.label == "MEASURED" || c.label == "RECT"
+                if (newMeasured && !existingMeasured) {
+                    result[existingIdx] = c
+                }
+            }
         }
         return result
     }
@@ -899,6 +1084,31 @@ object CadPlanParser {
         return sum
     }
 
+    private fun buildStatusMessage(
+        isSample: Boolean,
+        planW: Double,
+        planL: Double,
+        exactAreaM2: Double,
+        colCount: Int,
+        candidateCount: Int,
+        areaSourceNote: String,
+        confidenceLabel: String,
+        isWarning: Boolean,
+    ): String {
+        if (isSample) {
+            return "پلان نمونه DXF (۱ طبقه، دهانه ۲×۳، ابعاد دقیق X×Y = 10.0×15.0 m، ستون‌ها: ۱۲ عدد) بارگذاری شد."
+        }
+        return buildString {
+            append("ابعاد تشخیص‌داده‌شده: X=${String.format(Locale.US, "%.2f", planW)}m × Y=${String.format(Locale.US, "%.2f", planL)}m")
+            append(" (مساحت دقیق ${String.format(Locale.US, "%.2f", exactAreaM2)} m²)")
+            if (colCount > 0) append(" | $colCount ستون")
+            append(" | اطمینان: $confidenceLabel.")
+            if (candidateCount >= 2) append(" ($candidateCount پلان مجزا در فایل یافت شد — می‌توانید پلان مورد نظر را انتخاب کنید.)")
+            append(" روش: $areaSourceNote.")
+            if (isWarning) append(" لطفاً واحد یا مبنای اندازه‌گیری را با دکمه‌های پایین بررسی کنید.")
+        }
+    }
+
     private fun median(values: List<Double>): Double? {
         if (values.isEmpty()) return null
         val s = values.sorted()
@@ -919,9 +1129,8 @@ object CadPlanParser {
         val sb12 = StringBuilder()
         sb12.appendLine("0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n6\n0\nENDSEC")
         sb12.appendLine("0\nSECTION\n2\nENTITIES")
-        // Columns placed INSIDE [0..10] × [0..15] so outer concrete edges are EXACTLY 10.0 × 15.0 = 150.0 m²
-        val xs12 = listOf(0.2, 5.0, 9.8) // 2 bays, outer edge 0..10m
-        val ys12 = listOf(0.2, 5.0, 10.0, 14.8) // 3 bays, outer edge 0..15m
+        val xs12 = listOf(0.2, 5.0, 9.8) // outer edge 0..10m
+        val ys12 = listOf(0.2, 5.0, 10.0, 14.8) // outer edge 0..15m
 
         fun appendLine(layer: String, x1: Double, y1: Double, x2: Double, y2: Double) {
             sb12.appendLine("0\nLINE\n8\n$layer\n10\n$x1\n20\n$y1\n11\n$x2\n21\n$y2")
@@ -938,7 +1147,6 @@ object CadPlanParser {
             sb12.appendLine("0\nTEXT\n8\nS_TEXT\n1\n$label")
         }
 
-        // Overhanging axis lines (-0.8 .. 15.8) — ignored for outer X×Y area
         xs12.forEach { x -> appendLine("GRID_AXIS", x, -0.8, x, 15.8) }
         ys12.forEach { y -> appendLine("GRID_AXIS", -0.8, y, 10.8, y) }
         xs12.forEach { x ->
@@ -1024,10 +1232,4 @@ object CadPlanParser {
             else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
         }
     }
-
-    @Suppress("unused")
-    fun safeByteStream(bytes: ByteArray): InputStream = ByteArrayInputStream(bytes)
-
-    @Suppress("unused")
-    fun normalizeAngleDeg(dx: Double, dy: Double): Double = abs(Math.toDegrees(kotlin.math.atan2(dy, dx)))
 }

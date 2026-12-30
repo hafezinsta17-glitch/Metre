@@ -438,6 +438,34 @@ class TakeoffViewModel(
         }
     }
 
+    fun selectCadCandidate(candidateIndex: Int) {
+        val currentCad = _uiState.value.cadPlan
+        val updatedCad = CadPlanParser.applyCandidatePlan(currentCad, candidateIndex)
+        if (updatedCad == currentCad) return
+        _uiState.update { state ->
+            val nextParams = applyParsedDefaults(state.params, updatedCad)
+            state.copy(
+                cadPlan = updatedCad,
+                params = nextParams,
+                result = StructuralCalculator.calculate(nextParams),
+            )
+        }
+    }
+
+    fun selectCadBoundsOption(optionKey: String) {
+        val currentCad = _uiState.value.cadPlan
+        val updatedCad = CadPlanParser.applyBoundsOption(currentCad, optionKey)
+        if (updatedCad == currentCad) return
+        _uiState.update { state ->
+            val nextParams = applyParsedDefaults(state.params, updatedCad)
+            state.copy(
+                cadPlan = updatedCad,
+                params = nextParams,
+                result = StructuralCalculator.calculate(nextParams),
+            )
+        }
+    }
+
     fun startNewProject() {
         lastCadBytes = null
         lastCadFileName = ""

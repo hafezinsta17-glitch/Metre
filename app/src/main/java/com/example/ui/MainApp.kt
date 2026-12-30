@@ -329,6 +329,8 @@ fun MainApp(viewModel: TakeoffViewModel) {
                                         },
                                         onLoadSample = { viewModel.loadSamplePlan() },
                                         onOverrideCadUnit = { scale -> viewModel.overrideCadUnit(scale) },
+                                        onSelectCadCandidate = { idx -> viewModel.selectCadCandidate(idx) },
+                                        onSelectCadBoundsOption = { key -> viewModel.selectCadBoundsOption(key) },
                                         onUpdateParams = { viewModel.updateParams(it) },
                                         onCalculateClick = { viewModel.calculateAndOpenListofer() },
                                         onSaveClick = { viewModel.setShowSaveDialog(true) },

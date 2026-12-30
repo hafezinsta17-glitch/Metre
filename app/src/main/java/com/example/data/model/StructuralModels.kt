@@ -91,6 +91,40 @@ data class CadColumnPoint(
     val label: String = "",
 )
 
+data class CadBoundsOption(
+    val key: String,
+    val labelFa: String,
+    val widthM: Double,
+    val lengthM: Double,
+    val areaM2: Double,
+    val minX: Double,
+    val maxX: Double,
+    val minY: Double,
+    val maxY: Double,
+)
+
+data class CadPlanCandidate(
+    val id: Int,
+    val titleFa: String,
+    val widthM: Double,
+    val lengthM: Double,
+    val areaM2: Double,
+    val columnCount: Int,
+    val baysX: Int,
+    val baysY: Int,
+    val beamTotalLengthM: Double,
+    val confidenceScore: Int,
+    val sourceNoteFa: String,
+    val selectedSourceKey: String,
+    val boundsOptions: List<CadBoundsOption> = emptyList(),
+    val lines: List<CadLine> = emptyList(),
+    val columns: List<CadColumnPoint> = emptyList(),
+    val minX: Double = 0.0,
+    val maxX: Double = 0.0,
+    val minY: Double = 0.0,
+    val maxY: Double = 0.0,
+)
+
 data class CadPlanData(
     val fileName: String = "",
     val fileSizeBytes: Long = 0L,
@@ -113,6 +147,13 @@ data class CadPlanData(
     val columns: List<CadColumnPoint> = emptyList(),
     val statusMessage: String = "",
     val isWarning: Boolean = false,
+    val confidenceScore: Int = 0,
+    val confidenceLabel: String = "",
+    val detectedLayerStats: String = "",
+    val candidatePlans: List<CadPlanCandidate> = emptyList(),
+    val selectedCandidateIndex: Int = 0,
+    val detectionSources: List<CadBoundsOption> = emptyList(),
+    val selectedSourceKey: String = "",
 )
 
 @JsonClass(generateAdapter = true)
