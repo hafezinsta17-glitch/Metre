@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">متره سازه</string>
+    <string name="app_subtitle">محاسبه لیستوفر، بتن و قالب‌بندی</string>
+    <string name="tab_plan">ورود پلان</string>
+    <string name="tab_listofer">لیستوفر</string>
+    <string name="tab_concrete">بتن و قالب</string>
+    <string name="tab_projects">پروژه‌ها</string>
+    <string name="action_calculate">محاسبه لیستوفر و مصالح</string>
+    <string name="action_import_dwg">انتخاب فایل DWG یا DXF</string>
+    <string name="action_load_sample">بارگذاری پلان نمونه</string>
+    <string name="action_save_project">ذخیره پروژه</string>
+    <string name="action_share_report">اشتراک‌گذاری گزارش</string>
+</resources>

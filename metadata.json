@@ -1,0 +1,6 @@
+{
+  "name": "متره سازه",
+  "description": "محاسبه لیستوفر میلگرد، خاموت، حجم بتن، سیمان و متراژ قالب‌بندی از روی پلان DWG/DXF و مشخصات سازه",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

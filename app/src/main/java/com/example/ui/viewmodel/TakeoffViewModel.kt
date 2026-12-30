@@ -1,0 +1,291 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.calculator.StructuralCalculator
+import com.example.data.local.ProjectEntity
+import com.example.data.model.CadFileKind
+import com.example.data.model.CadPlanData
+import com.example.data.model.ElementCategory
+import com.example.data.model.FoundationType
+import com.example.data.model.SlabType
+import com.example.data.model.StructuralParams
+import com.example.data.model.TakeoffResult
+import com.example.data.parser.CadPlanParser
+import com.example.data.repository.ProjectRepository
+import com.squareup.moshi.Moshi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class AppTab(val labelFa: String) {
+    PLAN("ورود پلان"),
+    LISTOFER("لیستوفر"),
+    CONCRETE("بتن و قالب"),
+    PROJECTS("پروژه‌ها"),
+}
+
+data class TakeoffUiState(
+    val activeTab: AppTab = AppTab.PLAN,
+    val params: StructuralParams = StructuralParams(),
+    val cadPlan: CadPlanData = CadPlanData(),
+    val result: TakeoffResult = StructuralCalculator.calculate(StructuralParams()),
+    val selectedCategory: ElementCategory = ElementCategory.ALL,
+    val selectedDiameterFilter: Int? = null,
+    val isParsingFile: Boolean = false,
+    val projectSearchQuery: String = "",
+    val editingProjectId: Int = 0,
+    val showSaveDialog: Boolean = false,
+)
+
+class TakeoffViewModel(private val repository: ProjectRepository) : ViewModel() {
+
+    private val moshi: Moshi = Moshi.Builder().build()
+    private val paramsAdapter = moshi.adapter(StructuralParams::class.java)
+
+    private val _uiState = MutableStateFlow(TakeoffUiState())
+    val uiState: StateFlow<TakeoffUiState> = _uiState.asStateFlow()
+
+    val savedProjects: StateFlow<List<ProjectEntity>> = repository.allProjects
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _toastEvent = MutableSharedFlow<String>()
+    val toastEvent = _toastEvent.asSharedFlow()
+
+    fun selectTab(tab: AppTab) {
+        _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    fun updateParams(transform: (StructuralParams) -> StructuralParams) {
+        _uiState.update { state ->
+            val updated = transform(state.params)
+            state.copy(
+                params = updated,
+                result = StructuralCalculator.calculate(updated),
+            )
+        }
+    }
+
+    fun calculateAndOpenListofer() {
+        _uiState.update { state ->
+            state.copy(
+                result = StructuralCalculator.calculate(state.params),
+                activeTab = AppTab.LISTOFER,
+            )
+        }
+    }
+
+    fun selectCategory(category: ElementCategory) {
+        _uiState.update { it.copy(selectedCategory = category) }
+    }
+
+    fun selectDiameterFilter(diameterMm: Int?) {
+        _uiState.update { state ->
+            state.copy(selectedDiameterFilter = if (state.selectedDiameterFilter == diameterMm) null else diameterMm)
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(projectSearchQuery = query) }
+    }
+
+    fun setShowSaveDialog(show: Boolean) {
+        _uiState.update { it.copy(showSaveDialog = show) }
+    }
+
+    fun importCadUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isParsingFile = true) }
+            try {
+                val (fileName, sizeHint) = withContext(Dispatchers.IO) { queryFileMeta(context, uri) }
+                val parsed = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        CadPlanParser.parseStream(fileName, stream, sizeHint)
+                    } ?: CadPlanData(
+                        fileName = fileName,
+                        statusMessage = "امکان باز کردن فایل انتخاب‌شده وجود نداشت.",
+                        isWarning = true,
+                    )
+                }
+
+                _uiState.update { state ->
+                    val nextParams = applyParsedDefaults(state.params, parsed)
+                    state.copy(
+                        cadPlan = parsed,
+                        params = nextParams,
+                        result = StructuralCalculator.calculate(nextParams),
+                        isParsingFile = false,
+                    )
+                }
+                _toastEvent.emit(
+                    if (parsed.kind == CadFileKind.DXF_PARSED) "فایل DXF با موفقیت استخراج شد"
+                    else if (parsed.kind == CadFileKind.DWG_BINARY) "هدر فایل DWG خوانده شد؛ لطفاً ابعاد را تأیید کنید"
+                    else "بررسی فایل انجام شد"
+                )
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isParsingFile = false,
+                        cadPlan = CadPlanData(
+                            fileName = "خطا در فایل",
+                            statusMessage = "خطا در خواندن فایل: ${e.localizedMessage ?: "نامشخص"}",
+                            isWarning = true,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadSamplePlan() {
+        viewModelScope.launch {
+            val sample = withContext(Dispatchers.Default) { CadPlanParser.buildSampleDxf() }
+            _uiState.update { state ->
+                val updatedParams = state.params.copy(
+                    projectName = "ساختمان نمونه ۱۰×۱۵",
+                    planWidthM = 10.0,
+                    planLengthM = 15.0,
+                    baysX = 2,
+                    baysY = 3,
+                    floors = 4,
+                    columnCount = sample.detectedColumnCount.coerceAtLeast(12),
+                    customBeamLengthPerFloorM = sample.beamTotalLengthM,
+                    foundationType = FoundationType.STRIP.name,
+                    slabType = SlabType.JOIST_BLOCK.name,
+                )
+                state.copy(
+                    cadPlan = sample,
+                    params = updatedParams,
+                    result = StructuralCalculator.calculate(updatedParams),
+                    editingProjectId = 0,
+                )
+            }
+            _toastEvent.emit("پلان نمونه DXF بارگذاری شد")
+        }
+    }
+
+    fun saveCurrentProject(customName: String) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val cleanName = customName.trim().ifBlank { state.params.projectName.ifBlank { "پروژه جدید" } }
+            val updatedParams = state.params.copy(projectName = cleanName)
+            val result = StructuralCalculator.calculate(updatedParams)
+            val json = paramsAdapter.toJson(updatedParams)
+            val entity = ProjectEntity(
+                id = state.editingProjectId,
+                name = cleanName,
+                sourceFileName = state.cadPlan.fileName,
+                floors = updatedParams.floors,
+                columnCount = updatedParams.columnCount,
+                totalRebarKg = result.totalRebarWithWasteKg,
+                totalConcreteM3 = result.totalConcreteM3,
+                totalFormworkM2 = result.totalFormworkM2,
+                paramsJson = json,
+                updatedAt = System.currentTimeMillis(),
+            )
+            val newId = repository.saveProject(entity).toInt()
+            _uiState.update {
+                it.copy(
+                    params = updatedParams,
+                    result = result,
+                    editingProjectId = if (state.editingProjectId == 0) newId else state.editingProjectId,
+                    showSaveDialog = false,
+                )
+            }
+            _toastEvent.emit("پروژه «$cleanName» ذخیره شد")
+        }
+    }
+
+    fun loadProject(project: ProjectEntity) {
+        val parsed = runCatching { paramsAdapter.fromJson(project.paramsJson) }.getOrNull() ?: return
+        _uiState.update {
+            it.copy(
+                params = parsed,
+                result = StructuralCalculator.calculate(parsed),
+                cadPlan = CadPlanData(
+                    fileName = project.sourceFileName,
+                    statusMessage = if (project.sourceFileName.isNotBlank()) "بارگذاری‌شده از تاریخچه: ${project.sourceFileName}" else "",
+                ),
+                editingProjectId = project.id,
+                activeTab = AppTab.PLAN,
+            )
+        }
+    }
+
+    fun deleteProject(project: ProjectEntity) {
+        viewModelScope.launch {
+            repository.deleteProject(project.id)
+            _toastEvent.emit("پروژه حذف شد")
+        }
+    }
+
+    fun startNewProject() {
+        val fresh = StructuralParams()
+        _uiState.update {
+            it.copy(
+                params = fresh,
+                cadPlan = CadPlanData(),
+                result = StructuralCalculator.calculate(fresh),
+                editingProjectId = 0,
+                activeTab = AppTab.PLAN,
+            )
+        }
+    }
+
+    fun buildShareReport(): String {
+        val state = _uiState.value
+        return StructuralCalculator.formatShareReport(state.params, state.result, state.cadPlan.fileName)
+    }
+
+    private fun applyParsedDefaults(current: StructuralParams, parsed: CadPlanData): StructuralParams {
+        return if (parsed.kind == CadFileKind.DXF_PARSED) {
+            current.copy(
+                projectName = parsed.fileName.substringBeforeLast(".").ifBlank { current.projectName },
+                planWidthM = if (parsed.planWidthM > 1.0) parsed.planWidthM else current.planWidthM,
+                planLengthM = if (parsed.planLengthM > 1.0) parsed.planLengthM else current.planLengthM,
+                columnCount = if (parsed.detectedColumnCount > 0) parsed.detectedColumnCount else current.columnCount,
+                customBeamLengthPerFloorM = if (parsed.beamTotalLengthM > 2.0) parsed.beamTotalLengthM else 0.0,
+            )
+        } else if (parsed.kind == CadFileKind.DWG_BINARY) {
+            current.copy(
+                projectName = parsed.fileName.substringBeforeLast(".").ifBlank { current.projectName },
+                columnCount = if (parsed.detectedColumnCount >= 4) parsed.detectedColumnCount else current.columnCount,
+            )
+        } else {
+            current
+        }
+    }
+
+    private fun queryFileMeta(context: Context, uri: Uri): Pair<String, Long> {
+        var name = "plan.dwg"
+        var size = 0L
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+                if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+            }
+        }
+        return name to size
+    }
+
+    class Factory(private val repository: ProjectRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return TakeoffViewModel(repository) as T
+        }
+    }
+}

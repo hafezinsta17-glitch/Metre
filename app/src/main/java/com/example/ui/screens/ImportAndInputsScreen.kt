@@ -1,0 +1,827 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Architecture
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Foundation
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.model.CadFileKind
+import com.example.data.model.FoundationType
+import com.example.data.model.SlabType
+import com.example.data.model.StructuralParams
+import com.example.data.parser.CadPlanParser
+import com.example.ui.components.CadPlanPreviewCanvas
+import com.example.ui.components.ChoiceChipScroller
+import com.example.ui.components.CollapsibleSectionCard
+import com.example.ui.components.DoubleStepperRow
+import com.example.ui.components.IntStepperRow
+import com.example.ui.components.LtrMonoText
+import com.example.ui.theme.BlueprintWarning
+import com.example.ui.theme.MonoLabelStyle
+import com.example.ui.viewmodel.TakeoffUiState
+import java.util.Locale
+
+@Composable
+fun ImportAndInputsScreen(
+    state: TakeoffUiState,
+    onPickCadFile: () -> Unit,
+    onLoadSample: () -> Unit,
+    onUpdateParams: ((StructuralParams) -> StructuralParams) -> Unit,
+    onCalculateClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val params = state.params
+    val cad = state.cadPlan
+
+    var expandGeneral by remember { mutableStateOf(true) }
+    var expandColumns by remember { mutableStateOf(true) }
+    var expandFoundation by remember { mutableStateOf(false) }
+    var expandBeamsSlab by remember { mutableStateOf(false) }
+
+    val (previewLines, previewCols) = remember(cad, params) {
+        if (cad.lines.isNotEmpty() || cad.columns.isNotEmpty()) {
+            cad.lines to cad.columns
+        } else {
+            CadPlanParser.buildSchematicFromParams(params)
+        }
+    }
+
+    val previewPainter = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_blueprint_hero)
+    } else null
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Hero Banner Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 7.5f),
+                    ) {
+                        AsyncImage(
+                            model = R.drawable.img_blueprint_hero,
+                            contentDescription = "تصویر سازه بتنی و پلان مهندسی",
+                            placeholder = previewPainter,
+                            error = previewPainter,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color(0xE80B1220),
+                                            Color(0xB80B1220),
+                                            Color(0x330B1220),
+                                        )
+                                    )
+                                ),
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                            ) {
+                                Text(
+                                    text = "DWG / DXF • مبحث ۹",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFDBA74),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            Text(
+                                text = "متره و برآورد سازه بتنی",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "لیستوفر ستون و خاموت، حجم بتن، سیمان و قالب‌بندی",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFCBD5E1),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Import DWG / DXF Action Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Architecture,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("بارگذاری پلان سازه", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "پشتیبانی از هدر باینری DWG و استخراج کامل DXF",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (state.isParsingFile) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.5.dp,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = onPickCadFile,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("import_cad_button"),
+                                shape = MaterialTheme.shapes.medium,
+                            ) {
+                                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("انتخاب DWG / DXF", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onLoadSample,
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .testTag("load_sample_button"),
+                                shape = MaterialTheme.shapes.medium,
+                            ) {
+                                Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("پلان نمونه", maxLines = 1)
+                            }
+                        }
+
+                        // Parsed file status banner
+                        AnimatedVisibility(visible = cad.fileName.isNotBlank()) {
+                            val badgeColor = if (cad.isWarning) BlueprintWarning else MaterialTheme.colorScheme.tertiary
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = badgeColor.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (cad.isWarning) Icons.Filled.Info else Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = badgeColor,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        LtrMonoText(
+                                            text = cad.fileName,
+                                            style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (cad.fileSizeBytes > 0) {
+                                            LtrMonoText(
+                                                text = CadPlanParser.formatFileSize(cad.fileSizeBytes),
+                                                style = MonoLabelStyle,
+                                                color = badgeColor,
+                                            )
+                                        }
+                                    }
+                                    if (cad.statusMessage.isNotBlank()) {
+                                        Text(
+                                            text = cad.statusMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (cad.kind == CadFileKind.DWG_BINARY && cad.dwgVersionCode.isNotBlank()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            LtrMonoText(
+                                                text = "Header: ${cad.dwgVersionCode}",
+                                                style = MonoLabelStyle,
+                                                color = badgeColor,
+                                            )
+                                            if (cad.detectedTokens.isNotEmpty()) {
+                                                LtrMonoText(
+                                                    text = "Tokens: ${cad.detectedTokens.size}",
+                                                    style = MonoLabelStyle,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    } else if (cad.kind == CadFileKind.DXF_PARSED || cad.kind == CadFileKind.SAMPLE_DXF) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            LtrMonoText(
+                                                text = "Entities: ${cad.entityCount}",
+                                                style = MonoLabelStyle,
+                                                color = badgeColor,
+                                            )
+                                            LtrMonoText(
+                                                text = "Cols: ${cad.detectedColumnCount}",
+                                                style = MonoLabelStyle,
+                                                color = badgeColor,
+                                            )
+                                            Text(
+                                                text = cad.detectedUnit,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Interactive Blueprint Preview Canvas
+            item {
+                val badge = when (cad.kind) {
+                    CadFileKind.DXF_PARSED -> "DXF IMPORTED PLAN"
+                    CadFileKind.SAMPLE_DXF -> "SAMPLE DXF BLUEPRINT"
+                    else -> "SCHEMATIC GRID (${params.baysX}×${params.baysY})"
+                }
+                CadPlanPreviewCanvas(
+                    lines = previewLines,
+                    columns = previewCols,
+                    titleBadge = badge,
+                    widthLabel = String.format(Locale.US, "%.1f", params.planWidthM),
+                    lengthLabel = String.format(Locale.US, "%.1f", params.planLengthM),
+                )
+            }
+
+            // Project Name + Quick Save Row
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = params.projectName,
+                        onValueChange = { name -> onUpdateParams { it.copy(projectName = name) } },
+                        label = { Text("نام پروژه") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("project_name_input"),
+                        shape = MaterialTheme.shapes.medium,
+                    )
+                    OutlinedButton(
+                        onClick = onSaveClick,
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("save_project_quick_button"),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Icon(Icons.Filled.Save, contentDescription = "ذخیره پروژه", modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+
+            // 1. General & Floors
+            item {
+                CollapsibleSectionCard(
+                    title = "مشخصات کلی و طبقات",
+                    subtitle = "${params.floors} طبقه • ${params.planWidthM}×${params.planLengthM} متر • زیربنا ${(params.planWidthM * params.planLengthM * params.floors).toInt()} m²",
+                    icon = Icons.Filled.Apartment,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    expanded = expandGeneral,
+                    onToggle = { expandGeneral = !expandGeneral },
+                    testTag = "section_general",
+                ) {
+                    IntStepperRow(
+                        label = "تعداد طبقات سازه",
+                        value = params.floors,
+                        unit = "طبقه",
+                        minValue = 1,
+                        maxValue = 30,
+                        testTagPrefix = "floors",
+                        onValueChange = { v -> onUpdateParams { it.copy(floors = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "ارتفاع هر طبقه (کف تا کف)",
+                        value = params.floorHeightM,
+                        unit = "متر",
+                        minValue = 2.6,
+                        maxValue = 5.5,
+                        step = 0.1,
+                        testTagPrefix = "floor_height",
+                        onValueChange = { v -> onUpdateParams { it.copy(floorHeightM = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "عرض پلان (محور X)",
+                        value = params.planWidthM,
+                        unit = "متر",
+                        minValue = 4.0,
+                        maxValue = 60.0,
+                        step = 0.5,
+                        testTagPrefix = "plan_width",
+                        onValueChange = { v -> onUpdateParams { it.copy(planWidthM = v, customBeamLengthPerFloorM = 0.0) } },
+                    )
+                    DoubleStepperRow(
+                        label = "طول پلان (محور Y)",
+                        value = params.planLengthM,
+                        unit = "متر",
+                        minValue = 4.0,
+                        maxValue = 80.0,
+                        step = 0.5,
+                        testTagPrefix = "plan_length",
+                        onValueChange = { v -> onUpdateParams { it.copy(planLengthM = v, customBeamLengthPerFloorM = 0.0) } },
+                    )
+                    IntStepperRow(
+                        label = "تعداد دهانه در عرض (X)",
+                        value = params.baysX,
+                        unit = "دهانه",
+                        minValue = 1,
+                        maxValue = 10,
+                        testTagPrefix = "bays_x",
+                        onValueChange = { v ->
+                            onUpdateParams {
+                                it.copy(
+                                    baysX = v,
+                                    columnCount = (v + 1) * (it.baysY + 1),
+                                    customBeamLengthPerFloorM = 0.0,
+                                )
+                            }
+                        },
+                    )
+                    IntStepperRow(
+                        label = "تعداد دهانه در طول (Y)",
+                        value = params.baysY,
+                        unit = "دهانه",
+                        minValue = 1,
+                        maxValue = 12,
+                        testTagPrefix = "bays_y",
+                        onValueChange = { v ->
+                            onUpdateParams {
+                                it.copy(
+                                    baysY = v,
+                                    columnCount = (it.baysX + 1) * (v + 1),
+                                    customBeamLengthPerFloorM = 0.0,
+                                )
+                            }
+                        },
+                    )
+                    DoubleStepperRow(
+                        label = "درصد پرت و همپوشانی میلگرد",
+                        value = params.wastePercent,
+                        unit = "درصد",
+                        minValue = 0.0,
+                        maxValue = 15.0,
+                        step = 1.0,
+                        decimals = 0,
+                        testTagPrefix = "waste_pct",
+                        onValueChange = { v -> onUpdateParams { it.copy(wastePercent = v) } },
+                    )
+                }
+            }
+
+            // 2. Columns & Stirrups
+            item {
+                CollapsibleSectionCard(
+                    title = "ستون‌ها، آرماتور و خاموت",
+                    subtitle = "${params.columnCount} ستون ${params.columnWidthCm.toInt()}×${params.columnDepthCm.toInt()} • ${params.mainBarsPerColumn}Ø${params.mainBarDiameterMm} • خاموت Ø${params.stirrupDiameterMm}",
+                    icon = Icons.Filled.ViewColumn,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    expanded = expandColumns,
+                    onToggle = { expandColumns = !expandColumns },
+                    testTag = "section_columns",
+                ) {
+                    IntStepperRow(
+                        label = "تعداد کل ستون‌ها در هر طبقه",
+                        value = params.columnCount,
+                        unit = "ستون",
+                        minValue = 4,
+                        maxValue = 80,
+                        testTagPrefix = "col_count",
+                        onValueChange = { v -> onUpdateParams { it.copy(columnCount = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "عرض مقطع ستون (b)",
+                        value = params.columnWidthCm,
+                        unit = "cm",
+                        minValue = 25.0,
+                        maxValue = 120.0,
+                        step = 5.0,
+                        decimals = 0,
+                        testTagPrefix = "col_width",
+                        onValueChange = { v -> onUpdateParams { it.copy(columnWidthCm = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "عمق مقطع ستون (h)",
+                        value = params.columnDepthCm,
+                        unit = "cm",
+                        minValue = 25.0,
+                        maxValue = 120.0,
+                        step = 5.0,
+                        decimals = 0,
+                        testTagPrefix = "col_depth",
+                        onValueChange = { v -> onUpdateParams { it.copy(columnDepthCm = v) } },
+                    )
+                    ChoiceChipScroller(
+                        label = "قطر میلگرد طولی ستون",
+                        options = listOf(14, 16, 18, 20, 22, 25, 28),
+                        selected = params.mainBarDiameterMm,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        optionLabel = { "Ø$it" },
+                        isMono = true,
+                        onSelect = { d -> onUpdateParams { it.copy(mainBarDiameterMm = d) } },
+                    )
+                    ChoiceChipScroller(
+                        label = "تعداد میلگرد طولی در هر ستون",
+                        options = listOf(4, 6, 8, 10, 12, 16),
+                        selected = params.mainBarsPerColumn,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        optionLabel = { "$it شاخه" },
+                        onSelect = { n -> onUpdateParams { it.copy(mainBarsPerColumn = n) } },
+                    )
+                    ChoiceChipScroller(
+                        label = "قطر خاموت ستون",
+                        options = listOf(8, 10, 12),
+                        selected = params.stirrupDiameterMm,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        optionLabel = { "Ø$it" },
+                        isMono = true,
+                        onSelect = { d -> onUpdateParams { it.copy(stirrupDiameterMm = d) } },
+                    )
+                    DoubleStepperRow(
+                        label = "فاصله خاموت ناحیه بحرانی (s₁)",
+                        value = params.stirrupCriticalSpacingCm,
+                        unit = "cm",
+                        minValue = 6.0,
+                        maxValue = 15.0,
+                        step = 1.0,
+                        decimals = 0,
+                        testTagPrefix = "stirrup_s1",
+                        onValueChange = { v -> onUpdateParams { it.copy(stirrupCriticalSpacingCm = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "فاصله خاموت ناحیه میانی (s₂)",
+                        value = params.stirrupMiddleSpacingCm,
+                        unit = "cm",
+                        minValue = 10.0,
+                        maxValue = 25.0,
+                        step = 2.5,
+                        decimals = 1,
+                        testTagPrefix = "stirrup_s2",
+                        onValueChange = { v -> onUpdateParams { it.copy(stirrupMiddleSpacingCm = v) } },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("محاسبه سنجاقی و تنگ داخلی", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "فعال برای ستون‌های دارای ۶ میلگرد به بالا",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = params.includeCrossties,
+                            onCheckedChange = { c -> onUpdateParams { it.copy(includeCrossties = c) } },
+                            modifier = Modifier.testTag("crossties_switch"),
+                        )
+                    }
+                }
+            }
+
+            // 3. Foundation & Cement
+            item {
+                CollapsibleSectionCard(
+                    title = "فونداسیون، بتن مگر و عیار سیمان",
+                    subtitle = "پی ${params.foundationTypeEnum().titleFa} • ارتفاع ${params.foundationHeightCm.toInt()} cm • عیار ${params.cementGradeKgPerM3}",
+                    icon = Icons.Filled.Foundation,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    expanded = expandFoundation,
+                    onToggle = { expandFoundation = !expandFoundation },
+                    testTag = "section_foundation",
+                ) {
+                    ChoiceChipScroller(
+                        label = "نوع فونداسیون",
+                        options = FoundationType.entries,
+                        selected = params.foundationTypeEnum(),
+                        accentColor = MaterialTheme.colorScheme.tertiary,
+                        optionLabel = { it.titleFa },
+                        onSelect = { t -> onUpdateParams { it.copy(foundationType = t.name) } },
+                    )
+                    DoubleStepperRow(
+                        label = "ارتفاع / ضخامت فونداسیون",
+                        value = params.foundationHeightCm,
+                        unit = "cm",
+                        minValue = 35.0,
+                        maxValue = 150.0,
+                        step = 5.0,
+                        decimals = 0,
+                        testTagPrefix = "found_height",
+                        onValueChange = { v -> onUpdateParams { it.copy(foundationHeightCm = v) } },
+                    )
+                    if (params.foundationTypeEnum() == FoundationType.STRIP) {
+                        DoubleStepperRow(
+                            label = "عرض نوار فونداسیون",
+                            value = params.stripWidthCm,
+                            unit = "cm",
+                            minValue = 70.0,
+                            maxValue = 250.0,
+                            step = 10.0,
+                            decimals = 0,
+                            testTagPrefix = "strip_width",
+                            onValueChange = { v -> onUpdateParams { it.copy(stripWidthCm = v) } },
+                        )
+                    } else if (params.foundationTypeEnum() == FoundationType.ISOLATED) {
+                        DoubleStepperRow(
+                            label = "ابعاد پی منفرد (مربعی)",
+                            value = params.isolatedSizeCm,
+                            unit = "cm",
+                            minValue = 100.0,
+                            maxValue = 350.0,
+                            step = 10.0,
+                            decimals = 0,
+                            testTagPrefix = "iso_size",
+                            onValueChange = { v -> onUpdateParams { it.copy(isolatedSizeCm = v) } },
+                        )
+                    }
+                    ChoiceChipScroller(
+                        label = "قطر آرماتور اصلی فونداسیون",
+                        options = listOf(14, 16, 18, 20, 22),
+                        selected = params.foundationBarDiameterMm,
+                        accentColor = MaterialTheme.colorScheme.tertiary,
+                        optionLabel = { "Ø$it" },
+                        isMono = true,
+                        onSelect = { d -> onUpdateParams { it.copy(foundationBarDiameterMm = d) } },
+                    )
+                    ChoiceChipScroller(
+                        label = "عیار سیمان بتن سازه‌ای (kg/m³)",
+                        options = listOf(300, 350, 400),
+                        selected = params.cementGradeKgPerM3,
+                        accentColor = MaterialTheme.colorScheme.tertiary,
+                        optionLabel = { "$it kg/m³" },
+                        isMono = true,
+                        onSelect = { g -> onUpdateParams { it.copy(cementGradeKgPerM3 = g) } },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("محاسبه بتن مگر زیر پی (۱۰ سانتی‌متر)", style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = params.includeLeanConcrete,
+                            onCheckedChange = { c -> onUpdateParams { it.copy(includeLeanConcrete = c) } },
+                        )
+                    }
+                }
+            }
+
+            // 4. Beams, Slabs & Shear Wall
+            item {
+                CollapsibleSectionCard(
+                    title = "تیرها، سقف و دیوار برشی",
+                    subtitle = "سقف ${params.slabTypeEnum().titleFa} • تیر ${params.beamWidthCm.toInt()}×${params.beamDepthCm.toInt()} cm",
+                    icon = Icons.Filled.Layers,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    expanded = expandBeamsSlab,
+                    onToggle = { expandBeamsSlab = !expandBeamsSlab },
+                    testTag = "section_beams_slab",
+                ) {
+                    ChoiceChipScroller(
+                        label = "سیستم سقف",
+                        options = SlabType.entries,
+                        selected = params.slabTypeEnum(),
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        optionLabel = { it.titleFa },
+                        onSelect = { s -> onUpdateParams { it.copy(slabType = s.name) } },
+                    )
+                    DoubleStepperRow(
+                        label = "ضخامت کل سقف (برای ارتفاع آزاد ستون)",
+                        value = params.slabThicknessCm,
+                        unit = "cm",
+                        minValue = 20.0,
+                        maxValue = 50.0,
+                        step = 2.0,
+                        decimals = 0,
+                        testTagPrefix = "slab_thick",
+                        onValueChange = { v -> onUpdateParams { it.copy(slabThicknessCm = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "عرض تیر",
+                        value = params.beamWidthCm,
+                        unit = "cm",
+                        minValue = 25.0,
+                        maxValue = 70.0,
+                        step = 5.0,
+                        decimals = 0,
+                        testTagPrefix = "beam_w",
+                        onValueChange = { v -> onUpdateParams { it.copy(beamWidthCm = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "ارتفاع تیر",
+                        value = params.beamDepthCm,
+                        unit = "cm",
+                        minValue = 30.0,
+                        maxValue = 80.0,
+                        step = 5.0,
+                        decimals = 0,
+                        testTagPrefix = "beam_d",
+                        onValueChange = { v -> onUpdateParams { it.copy(beamDepthCm = v) } },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("دیوار برشی دارد؟", style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = params.includeShearWall,
+                            onCheckedChange = { c -> onUpdateParams { it.copy(includeShearWall = c) } },
+                        )
+                    }
+                    if (params.includeShearWall) {
+                        DoubleStepperRow(
+                            label = "مجموع طول دیوار برشی در طبقه",
+                            value = params.shearWallLengthPerFloorM,
+                            unit = "متر",
+                            minValue = 2.0,
+                            maxValue = 40.0,
+                            step = 1.0,
+                            decimals = 0,
+                            testTagPrefix = "wall_len",
+                            onValueChange = { v -> onUpdateParams { it.copy(shearWallLengthPerFloorM = v) } },
+                        )
+                    }
+                }
+            }
+
+            // Quick live preview strip
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text("برآورد لحظه‌ای پروژه", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "خاموت ستون: ${state.result.stirrupLayout.totalPerColumnPerFloor} عدد در هر ستون/طبقه",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        LtrMonoText(
+                            text = "${String.format(Locale.US, "%.1f", state.result.totalRebarWithWasteKg / 1000.0)} ton",
+                            style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sticky Bottom Calculate CTA
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Button(
+                onClick = onCalculateClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(6.dp)
+                    .height(52.dp)
+                    .testTag("calculate_button"),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            ) {
+                Icon(Icons.Filled.Calculate, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("محاسبه و نمایش لیستوفر کامل", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
