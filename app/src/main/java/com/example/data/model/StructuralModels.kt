@@ -8,6 +8,32 @@ enum class FoundationType(val titleFa: String, val subtitleFa: String) {
     ISOLATED("منفرد", "فونداسیون تک زیر هر ستون با شناژ رابط"),
 }
 
+enum class StructureSystemType(val titleFa: String, val subtitleFa: String) {
+    CONCRETE("سازه بتنی", "قاب ستون و تیر بتنی + والپست و بولت"),
+    MASONRY("مصالح بنایی", "دیوار باربر با کلاف افقی و عمودی"),
+}
+
+enum class WallPostProfile(val titleFa: String, val weightKgPerM: Double) {
+    UNP80("UNP80", 8.64),
+    UNP100("UNP100", 10.60),
+    UNP120("UNP120", 13.40),
+}
+
+enum class WallUnitType(
+    val titleFa: String,
+    val unitsPerM2: Double,
+    val mortarM3PerM2: Double,
+    val wasteFactor: Double,
+    val unitLabelFa: String,
+) {
+    CLAY_BLOCK_15("بلوک سفالی ۱۵ سانتی", 24.0, 0.025, 1.06, "عدد بلوک"),
+    CLAY_BLOCK_20("بلوک سفالی ۲۰ سانتی", 20.0, 0.030, 1.06, "عدد بلوک"),
+    CLAY_BRICK_10("آجر فشاری ۱۰ سانتی", 55.0, 0.032, 1.07, "عدد آجر"),
+    CLAY_BRICK_20("آجر فشاری ۲۰ سانتی", 110.0, 0.060, 1.07, "عدد آجر"),
+    CONCRETE_BLOCK_20("بلوک سیمانی ۲۰ سانتی", 12.5, 0.024, 1.05, "عدد بلوک"),
+    HEBLEX_AAC("بلوک سبک هبلکس", 6.67, 0.008, 1.04, "عدد بلوک"),
+}
+
 enum class SlabType(val titleFa: String, val equivalentConcreteM: Double, val needsSoffitFormwork: Boolean, val rebarKgPerM2: Double) {
     JOIST_BLOCK("تیرچه بلوک", 0.12, false, 7.5),
     SOLID_SLAB("دال توپر بتنی", 0.18, true, 16.0),
@@ -88,12 +114,14 @@ data class CadPlanData(
 @JsonClass(generateAdapter = true)
 data class StructuralParams(
     val projectName: String = "ساختمان مسکونی جدید",
+    // Structure System
+    val structureSystem: String = StructureSystemType.CONCRETE.name,
     // Plan & General
     val planWidthM: Double = 10.0,
     val planLengthM: Double = 15.0,
     val baysX: Int = 3,
     val baysY: Int = 4,
-    val floors: Int = 4,
+    val floors: Int = 1,
     val floorHeightM: Double = 3.20,
     val slabThicknessCm: Double = 30.0,
     val wastePercent: Double = 5.0,
@@ -139,7 +167,22 @@ data class StructuralParams(
     val includeShearWall: Boolean = false,
     val shearWallLengthPerFloorM: Double = 6.0,
     val shearWallThicknessCm: Double = 25.0,
+    // Wall Masonry & Wallpost / Bolts
+    val wallUnitType: String = WallUnitType.CLAY_BLOCK_20.name,
+    val wallOpeningPercent: Double = 15.0,
+    val interiorWallRatio: Double = 0.8,
+    val wallPostProfile: String = WallPostProfile.UNP100.name,
+    val boltDiameterMm: Int = 12,
 ) {
+    fun structureSystemEnum(): StructureSystemType =
+        runCatching { StructureSystemType.valueOf(structureSystem) }.getOrDefault(StructureSystemType.CONCRETE)
+
+    fun wallUnitTypeEnum(): WallUnitType =
+        runCatching { WallUnitType.valueOf(wallUnitType) }.getOrDefault(WallUnitType.CLAY_BLOCK_20)
+
+    fun wallPostProfileEnum(): WallPostProfile =
+        runCatching { WallPostProfile.valueOf(wallPostProfile) }.getOrDefault(WallPostProfile.UNP100)
+
     fun foundationTypeEnum(): FoundationType =
         runCatching { FoundationType.valueOf(foundationType) }.getOrDefault(FoundationType.STRIP)
 
@@ -200,6 +243,11 @@ data class ColumnStirrupLayout(
     val stirrupCutLengthM: Double,
     val hookLengthCm: Double,
     val crosstiesPerColumnPerFloor: Int,
+    val crosstiesTotalAllFloors: Int = 0,
+    val crosstieCutLengthM: Double = 0.0,
+    val crosstiesTotalWeightKg: Double = 0.0,
+    val lapLengthM: Double = 0.0,
+    val lapSpliceFactor: Int = 45,
 )
 
 data class ConcreteItem(
@@ -242,7 +290,33 @@ data class JoistBlockSummary(
     val totalNegativeWeightKg: Double,
 )
 
+data class WallPostSummary(
+    val profileTitle: String,
+    val verticalCount: Int,
+    val horizontalCount: Int,
+    val totalLengthM: Double,
+    val totalWeightKg: Double,
+    val anchorBoltCount: Int,
+    val boltDiameterMm: Int,
+    val columnClipCount: Int,
+    val bedJointRebarLengthM: Double,
+)
+
+data class WallMasonrySummary(
+    val unitTitleFa: String,
+    val unitLabelFa: String,
+    val grossAreaM2: Double,
+    val openingPercent: Double,
+    val netAreaM2: Double,
+    val totalUnits: Int,
+    val unitsPerFloor: Int,
+    val mortarVolumeM3: Double,
+    val mortarCementBags50Kg: Double,
+    val mortarSandM3: Double,
+)
+
 data class TakeoffResult(
+    val structureSystem: StructureSystemType = StructureSystemType.CONCRETE,
     val listoferItems: List<ListoferItem>,
     val diameterSummaries: List<DiameterSummary>,
     val totalRebarKg: Double,
@@ -251,12 +325,19 @@ data class TakeoffResult(
     val columnRebarKg: Double,
     val stirrupLayout: ColumnStirrupLayout,
     val joistBlockSummary: JoistBlockSummary? = null,
+    val wallPostSummary: WallPostSummary? = null,
+    val wallMasonrySummary: WallMasonrySummary? = null,
     val concreteItems: List<ConcreteItem>,
     val totalConcreteM3: Double,
     val leanConcreteM3: Double,
     val totalCementBags50Kg: Int,
     val sandM3: Double,
+    val sandTon: Double = 0.0,
     val gravelM3: Double,
+    val gravelTon: Double = 0.0,
+    val totalSandWithMortarM3: Double = 0.0,
+    val totalSandWithMortarTon: Double = 0.0,
+    val totalCementWithMortarBags: Int = 0,
     val waterLiters: Double,
     val formworkItems: List<FormworkItem>,
     val totalFormworkM2: Double,

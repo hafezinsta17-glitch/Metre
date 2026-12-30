@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.JoistBlockSummary
 import com.example.data.model.JoistInfillType
+import com.example.data.model.WallMasonrySummary
+import com.example.data.model.WallPostSummary
 import com.example.ui.components.ColumnStirrupElevationCanvas
 import com.example.ui.components.HorizontalMetricBar
 import com.example.ui.components.KpiTile
@@ -197,6 +199,99 @@ fun ConcreteFormworkScreen(
                         ColumnStirrupElevationCanvas(
                             layout = result.stirrupLayout,
                             params = state.params,
+                        )
+
+                        // Crosstie (سنجاقی) & Lap Splice (اورلپ) summary strip
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "سنجاقی / تنگ داخلی کل پروژه",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    val tieText = if (result.stirrupLayout.crosstiesTotalAllFloors > 0) {
+                                        "${result.stirrupLayout.crosstiesTotalAllFloors} عدد (${String.format(Locale.US, "%.1f", result.stirrupLayout.crosstiesTotalWeightKg)} kg)"
+                                    } else {
+                                        "۰ عدد (ستون ۴ میلگرده / بنایی)"
+                                    }
+                                    Text(
+                                        tieText,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "طول اورلپ (${result.stirrupLayout.lapSpliceFactor}d)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    LtrMonoText(
+                                        text = "${String.format(Locale.US, "%.2f", result.stirrupLayout.lapLengthM)} m",
+                                        style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Wallpost & Anchor Bolts Card (سازه بتنی)
+            result.wallPostSummary?.let { wp ->
+                item {
+                    WallPostBreakdownCard(summary = wp)
+                }
+            }
+
+            // Wall Masonry Card (آجر / بلوک دیواری)
+            result.wallMasonrySummary?.let { wm ->
+                item {
+                    WallMasonryBreakdownCard(summary = wm)
+                }
+            }
+
+            // Detailed Sand, Gravel & Cement Card (شن و ماسه)
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("aggregates_summary_card"),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("مصالح سنگی (شن، ماسه و سیمان کل)", style = MaterialTheme.typography.titleMedium)
+                        SummaryHighlightBlock(
+                            title = "برآورد حجم و وزن تقریبی",
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            rows = listOf(
+                                "ماسه بتن" to "${result.sandM3} m³ / ${result.sandTon} تن",
+                                "ماسه ملات دیوارچینی" to "${result.wallMasonrySummary?.mortarSandM3 ?: 0.0} m³",
+                                "جمع کل ماسه پروژه" to "${result.totalSandWithMortarM3} m³ / ${result.totalSandWithMortarTon} تن",
+                                "شن بادامی / نخودی بتن" to "${result.gravelM3} m³ / ${result.gravelTon} تن",
+                                "سیمان بتن (کیسه ۵۰kg)" to "${result.totalCementBags50Kg} کیسه",
+                                "جمع کل سیمان با ملات دیوار" to "${result.totalCementWithMortarBags} کیسه",
+                            ),
                         )
                     }
                 }
@@ -449,6 +544,67 @@ private fun SummaryHighlightBlock(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WallPostBreakdownCard(summary: WallPostSummary) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("wallpost_summary_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("والپست و انکربولت (سازه بتنی)", style = MaterialTheme.typography.titleMedium)
+            SummaryHighlightBlock(
+                title = "پروفیل ${summary.profileTitle} — پیوست ششم ۲۸۰۰",
+                accent = MaterialTheme.colorScheme.primary,
+                rows = listOf(
+                    "تعداد وادار قائم / افقی" to "${summary.verticalCount} / ${summary.horizontalCount} عدد",
+                    "متراژ کل پروفیل" to "${String.format(Locale.US, "%.1f", summary.totalLengthM)} m",
+                    "وزن کل والپست" to "${String.format(Locale.US, "%,.1f", summary.totalWeightKg)} kg",
+                    "انکربولت / رول‌بولت (M${summary.boltDiameterMm})" to "${summary.anchorBoltCount} عدد",
+                    "بست و ناودانی منقطع ستون" to "${summary.columnClipCount} عدد",
+                    "میلگرد بستر تقریبی" to "${String.format(Locale.US, "%,.0f", summary.bedJointRebarLengthM)} m",
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WallMasonryBreakdownCard(summary: WallMasonrySummary) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("wall_masonry_summary_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("دیوارچینی (${summary.unitTitleFa})", style = MaterialTheme.typography.titleMedium)
+            SummaryHighlightBlock(
+                title = "آجر / بلوک دیواری و ملات",
+                accent = MaterialTheme.colorScheme.secondary,
+                rows = listOf(
+                    "متراژ ناخالص / خالص (کسر ${summary.openingPercent.toInt()}%)" to "${String.format(Locale.US, "%.1f", summary.grossAreaM2)} / ${String.format(Locale.US, "%.1f", summary.netAreaM2)} m²",
+                    "تعداد در هر طبقه" to "${String.format(Locale.US, "%,d", summary.unitsPerFloor)} ${summary.unitLabelFa}",
+                    "تعداد کل (با پرت)" to "${String.format(Locale.US, "%,d", summary.totalUnits)} ${summary.unitLabelFa}",
+                    "حجم ملات ماسه سیمان" to "${String.format(Locale.US, "%.2f", summary.mortarVolumeM3)} m³",
+                    "سیمان ملات / ماسه ملات" to "${summary.mortarCementBags50Kg.toInt()} کیسه | ${summary.mortarSandM3} m³",
+                ),
+            )
         }
     }
 }

@@ -316,7 +316,7 @@ object CadPlanParser {
         val planL = (rawH * scaleToMeters).let { (it * 100).roundToInt() / 100.0 }
 
         val msg = if (isSample) {
-            "پلان نمونه DXF (۴ طبقه، دهانه ۲×۳ به ابعاد ۱۰×۱۵ متر با ۱۲ ستون) جهت تست محاسبات بارگذاری شد."
+            "پلان نمونه DXF (۱ طبقه، دهانه ۲×۳ به ابعاد ۱۰×۱۵ متر با ۱۲ ستون) جهت تست محاسبات بارگذاری شد."
         } else {
             "فایل DXF با $entityCount موجودیت، ${layers.size} لایه و ${scaledCols.size} ستون با موفقیت تحلیل شد."
         }

@@ -159,7 +159,7 @@ class TakeoffViewModel(private val repository: ProjectRepository) : ViewModel() 
                     planLengthM = 15.0,
                     baysX = 2,
                     baysY = 3,
-                    floors = 4,
+                    floors = 1,
                     columnCount = sample.detectedColumnCount.coerceAtLeast(12),
                     customBeamLengthPerFloorM = sample.beamTotalLengthM,
                     foundationType = FoundationType.STRIP.name,

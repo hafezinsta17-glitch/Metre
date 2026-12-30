@@ -13,7 +13,10 @@ import com.example.data.model.ListoferItem
 import com.example.data.model.RebarShapeType
 import com.example.data.model.SlabType
 import com.example.data.model.StructuralParams
+import com.example.data.model.StructureSystemType
 import com.example.data.model.TakeoffResult
+import com.example.data.model.WallMasonrySummary
+import com.example.data.model.WallPostSummary
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -44,27 +47,34 @@ object StructuralCalculator {
         val wasteMultiplier = 1.0 + (params.wastePercent.coerceIn(0.0, 20.0) / 100.0)
         val foundationType = params.foundationTypeEnum()
         val slabType = params.slabTypeEnum()
+        val structureSystem = params.structureSystemEnum()
+        val isMasonry = structureSystem == StructureSystemType.MASONRY
+
+        // Effective vertical/horizontal section dimensions (tie-beams for masonry, RC columns/beams for concrete)
+        val effColB = if (isMasonry) 0.25 else bM
+        val effColH = if (isMasonry) 0.25 else hM
 
         val listofer = mutableListOf<ListoferItem>()
 
         // ============================================================
-        // 1. COLUMNS & STIRRUPS (لیستوفر ستون‌ها و خاموت‌ها)
+        // 1. COLUMNS / MASONRY VERTICAL TIES & STIRRUPS
         // ============================================================
-        val dMain = params.mainBarDiameterMm
-        val dStirrup = params.stirrupDiameterMm
-        val nMainPerCol = params.mainBarsPerColumn.coerceAtLeast(4)
-        val lapLengthM = (params.lapSpliceFactor.coerceIn(35, 60) * dMain) / 1000.0
+        val dMain = if (isMasonry) 14 else params.mainBarDiameterMm
+        val dStirrup = if (isMasonry) 8 else params.stirrupDiameterMm
+        val nMainPerCol = if (isMasonry) 4 else params.mainBarsPerColumn.coerceAtLeast(4)
+        val effLapFactor = params.lapSpliceFactor.coerceIn(30, 65)
+        val lapLengthM = round2((effLapFactor * dMain) / 1000.0)
 
-        // 1a. Foundation starter bars (ریشه انتظار ستون‌ها)
+        // 1a. Foundation starter bars (ریشه انتظار ستون / کلاف قائم)
         val starterEmbedM = (fHeightM - 0.10).coerceAtLeast(0.35)
         val starterHookM = max(0.30, 12.0 * dMain / 1000.0)
         val starterUnitLen = round2(starterEmbedM + starterHookM + lapLengthM)
         val starterCount = colCount * nMainPerCol
         listofer.add(
             buildListoferItem(
-                mark = "C-R1",
+                mark = if (isMasonry) "M-R1" else "C-R1",
                 category = ElementCategory.COLUMN,
-                desc = "ریشه انتظار ستون (داخل فونداسیون با خم ۹۰ درجه)",
+                desc = if (isMasonry) "ریشه انتظار کلاف قائم بنایی" else "ریشه انتظار ستون (داخل فونداسیون با خم ۹۰ درجه)",
                 diameterMm = dMain,
                 shape = RebarShapeType.L_HOOK,
                 dimA = String.format(Locale.US, "%.2f m", starterEmbedM + lapLengthM),
@@ -72,32 +82,32 @@ object StructuralCalculator {
                 hookLabel = "90°",
                 count = starterCount,
                 unitLengthM = starterUnitLen,
-                spacingNote = "اورلپ ${params.lapSpliceFactor}d",
+                spacingNote = "اورلپ ${effLapFactor}d = ${String.format(Locale.US, "%.2f", lapLengthM)} m",
             )
         )
 
-        // 1b. Typical column longitudinal bars across all floors
+        // 1b. Typical column / vertical tie-beam longitudinal bars across all floors
         val colMainUnitLen = round2(floorHeightM + lapLengthM)
         val colMainCount = colCount * nMainPerCol * floors
         listofer.add(
             buildListoferItem(
-                mark = "C-M1",
+                mark = if (isMasonry) "M-V1" else "C-M1",
                 category = ElementCategory.COLUMN,
-                desc = "آرماتور طولی ستون ($floors طبقه × $colCount ستون)",
+                desc = if (isMasonry) "میلگرد طولی کلاف قائم ($floors طبقه × $colCount کلاف)" else "آرماتور طولی ستون ($floors طبقه × $colCount ستون)",
                 diameterMm = dMain,
                 shape = RebarShapeType.STRAIGHT,
                 dimA = String.format(Locale.US, "%.2f m", floorHeightM),
                 dimB = String.format(Locale.US, "+%.2f اورلپ", lapLengthM),
                 count = colMainCount,
                 unitLengthM = colMainUnitLen,
-                spacingNote = "${nMainPerCol}Ø$dMain در هر ستون",
+                spacingNote = "${nMainPerCol}Ø$dMain • اورلپ ${effLapFactor}d",
             )
         )
 
-        // 1c. Column seismic stirrups (خاموت‌های لرزه‌ای ناحیه بحرانی و میانی)
-        val s1Cm = params.stirrupCriticalSpacingCm.coerceIn(5.0, 20.0)
-        val s2Cm = params.stirrupMiddleSpacingCm.coerceIn(8.0, 30.0)
-        val criticalLengthM = round2(max(max(bM, hM), max(clearHeightM / 6.0, 0.50)).coerceAtMost(clearHeightM / 2.0))
+        // 1c. Column / tie-beam seismic stirrups (خاموت‌های لرزه‌ای ناحیه بحرانی و میانی)
+        val s1Cm = if (isMasonry) 15.0 else params.stirrupCriticalSpacingCm.coerceIn(5.0, 20.0)
+        val s2Cm = if (isMasonry) 20.0 else params.stirrupMiddleSpacingCm.coerceIn(8.0, 30.0)
+        val criticalLengthM = round2(max(max(effColB, effColH), max(clearHeightM / 6.0, 0.50)).coerceAtMost(clearHeightM / 2.0))
         val middleLengthM = round2((clearHeightM - 2.0 * criticalLengthM).coerceAtLeast(0.0))
 
         val countBotCrit = ceil((criticalLengthM * 100.0) / s1Cm).toInt() + 1
@@ -107,16 +117,16 @@ object StructuralCalculator {
         val stirrupsPerColPerFloor = countBotCrit + countMid + countTopCrit + countJoint
         val totalStirrups = stirrupsPerColPerFloor * colCount * floors
 
-        val coreWM = (bM - 2.0 * coverM).coerceAtLeast(0.15)
-        val coreHM = (hM - 2.0 * coverM).coerceAtLeast(0.15)
+        val coreWM = (effColB - 2.0 * coverM).coerceAtLeast(0.15)
+        val coreHM = (effColH - 2.0 * coverM).coerceAtLeast(0.15)
         val hookLengthCm = round1(max(7.5, 6.0 * dStirrup / 10.0))
         val stirrupCutLengthM = round2(2.0 * (coreWM + coreHM) + 2.0 * (hookLengthCm / 100.0))
 
         listofer.add(
             buildListoferItem(
-                mark = "C-S1",
+                mark = if (isMasonry) "M-VS1" else "C-S1",
                 category = ElementCategory.COLUMN,
-                desc = "خاموت بسته ستون (قلاب ۱۳۵ درجه لرزه‌ای)",
+                desc = if (isMasonry) "خاموت کلاف قائم بنایی" else "خاموت بسته ستون (قلاب ۱۳۵ درجه لرزه‌ای)",
                 diameterMm = dStirrup,
                 shape = RebarShapeType.STIRRUP_135,
                 dimA = String.format(Locale.US, "%.0f cm", coreWM * 100),
@@ -128,27 +138,29 @@ object StructuralCalculator {
             )
         )
 
-        // 1d. Optional internal crossties (سنجاقی / تنگ) for >= 6 bars
-        val crosstiesPerColPerFloor = if (params.includeCrossties && nMainPerCol >= 6) {
+        // 1d. Optional internal crossties (سنجاقی / تنگ) for RC columns >= 6 bars
+        val crosstiesPerColPerFloor = if (!isMasonry && params.includeCrossties && nMainPerCol >= 6) {
             val sets = if (nMainPerCol >= 12) 2 else 1
             stirrupsPerColPerFloor * sets
         } else 0
-        if (crosstiesPerColPerFloor > 0) {
-            val crosstieCutLenM = round2(coreWM + 2.0 * (hookLengthCm / 100.0))
-            listofer.add(
-                buildListoferItem(
-                    mark = "C-T1",
-                    category = ElementCategory.COLUMN,
-                    desc = "سنجاقی / تنگ داخلی ستون",
-                    diameterMm = dStirrup,
-                    shape = RebarShapeType.CROSSTIE,
-                    dimA = String.format(Locale.US, "%.0f cm", coreWM * 100),
-                    hookLabel = "135°/90°",
-                    count = crosstiesPerColPerFloor * colCount * floors,
-                    unitLengthM = crosstieCutLenM,
-                    spacingNote = "هم‌گام با خاموت‌ها",
-                )
+        val crosstiesTotalAllFloors = crosstiesPerColPerFloor * colCount * floors
+        val crosstieCutLenM = if (crosstiesPerColPerFloor > 0) round2(coreWM + 2.0 * (hookLengthCm / 100.0)) else 0.0
+        var crosstiesTotalWeightKg = 0.0
+        if (crosstiesTotalAllFloors > 0) {
+            val tieItem = buildListoferItem(
+                mark = "C-T1",
+                category = ElementCategory.COLUMN,
+                desc = "سنجاقی / تنگ داخلی ستون",
+                diameterMm = dStirrup,
+                shape = RebarShapeType.CROSSTIE,
+                dimA = String.format(Locale.US, "%.0f cm", coreWM * 100),
+                hookLabel = "135°/90°",
+                count = crosstiesTotalAllFloors,
+                unitLengthM = crosstieCutLenM,
+                spacingNote = "$crosstiesPerColPerFloor عدد در هر ستون/طبقه",
             )
+            listofer.add(tieItem)
+            crosstiesTotalWeightKg = tieItem.totalWeightKg
         }
 
         val stirrupLayout = ColumnStirrupLayout(
@@ -166,6 +178,11 @@ object StructuralCalculator {
             stirrupCutLengthM = stirrupCutLengthM,
             hookLengthCm = hookLengthCm,
             crosstiesPerColumnPerFloor = crosstiesPerColPerFloor,
+            crosstiesTotalAllFloors = crosstiesTotalAllFloors,
+            crosstieCutLengthM = crosstieCutLenM,
+            crosstiesTotalWeightKg = round2(crosstiesTotalWeightKg),
+            lapLengthM = lapLengthM,
+            lapSpliceFactor = effLapFactor,
         )
 
         // ============================================================
@@ -496,13 +513,75 @@ object StructuralCalculator {
         val columnRebarKg = round2(listofer.filter { it.category == ElementCategory.COLUMN }.sumOf { it.totalWeightKg })
 
         // ============================================================
-        // 5. CONCRETE & CEMENT VOLUMES (حجم بتن و تعداد کیسه سیمان)
+        // 5. WALL MASONRY (آجر / بلوک دیواری) & WALLPOST / ANCHOR BOLTS
+        // ============================================================
+        val wallUnit = params.wallUnitTypeEnum()
+        val perimeterM = 2.0 * (params.planWidthM + params.planLengthM)
+        val totalWallLengthPerFloorM = perimeterM * (1.0 + params.interiorWallRatio.coerceIn(0.0, 2.5))
+        val grossWallAreaM2 = round2(totalWallLengthPerFloorM * clearHeightM * floors)
+        val openingFactor = 1.0 - (params.wallOpeningPercent.coerceIn(0.0, 50.0) / 100.0)
+        val netWallAreaM2 = round2(grossWallAreaM2 * openingFactor)
+        val totalWallUnits = ceil(netWallAreaM2 * wallUnit.unitsPerM2 * wallUnit.wasteFactor).toInt()
+        val unitsPerFloor = ceil(totalWallUnits.toDouble() / floors).toInt()
+        val mortarVolM3 = round2(netWallAreaM2 * wallUnit.mortarM3PerM2)
+        val mortarCementBags = round1((mortarVolM3 * 300.0) / 50.0) // 1:4 cement-sand mortar
+        val mortarSandM3 = round2(mortarVolM3 * 1.15)
+
+        val wallMasonrySummary = WallMasonrySummary(
+            unitTitleFa = wallUnit.titleFa,
+            unitLabelFa = wallUnit.unitLabelFa,
+            grossAreaM2 = grossWallAreaM2,
+            openingPercent = params.wallOpeningPercent,
+            netAreaM2 = netWallAreaM2,
+            totalUnits = totalWallUnits,
+            unitsPerFloor = unitsPerFloor,
+            mortarVolumeM3 = mortarVolM3,
+            mortarCementBags50Kg = mortarCementBags,
+            mortarSandM3 = mortarSandM3,
+        )
+
+        val wallPostSummary: WallPostSummary? = if (!isMasonry) {
+            val profile = params.wallPostProfileEnum()
+            val baySpanX = params.planWidthM / params.baysX.coerceAtLeast(1)
+            val baySpanY = params.planLengthM / params.baysY.coerceAtLeast(1)
+            val baysXCount = params.baysX.coerceAtLeast(1)
+            val baysYCount = params.baysY.coerceAtLeast(1)
+            // Standard 2800 Annex 6: vertical wallpost required if wall length > 4.0 m
+            val vertPerFloorX = if (baySpanX > 4.0) (baysYCount + 1) * baysXCount else max(2, baysXCount)
+            val vertPerFloorY = if (baySpanY > 4.0) (baysXCount + 1) * baysYCount else max(2, baysYCount)
+            val verticalWallPosts = (vertPerFloorX + vertPerFloorY) * floors
+            val horizontalTies = if (clearHeightM > 3.2) verticalWallPosts else (verticalWallPosts / 2).coerceAtLeast(2)
+            val totalWpLenM = round2((verticalWallPosts * clearHeightM) + (horizontalTies * 3.0))
+            val totalWpWeightKg = round2(totalWpLenM * profile.weightKgPerM)
+            // Anchor bolts: 4 base + 2 top sliding bracket per vertical wallpost + 2 per horizontal clip
+            val columnClipsPerFloor = colCount * ceil(clearHeightM / 0.60).toInt()
+            val totalColumnClips = columnClipsPerFloor * floors
+            val anchorBolts = (verticalWallPosts * 6) + (horizontalTies * 2) + (totalColumnClips * 2)
+            val bedJointRebarLenM = round2((netWallAreaM2 / 0.50) * 1.1)
+
+            WallPostSummary(
+                profileTitle = profile.titleFa,
+                verticalCount = verticalWallPosts,
+                horizontalCount = horizontalTies,
+                totalLengthM = totalWpLenM,
+                totalWeightKg = totalWpWeightKg,
+                anchorBoltCount = anchorBolts,
+                boltDiameterMm = params.boltDiameterMm,
+                columnClipCount = totalColumnClips,
+                bedJointRebarLengthM = bedJointRebarLenM,
+            )
+        } else null
+
+        // ============================================================
+        // 6. CONCRETE & CEMENT VOLUMES (حجم بتن و تعداد کیسه سیمان)
         // ============================================================
         val cementGrade = params.cementGradeKgPerM3.coerceIn(250, 450)
-        val columnsConcreteM3 = round2(colCount * bM * hM * clearHeightM * floors)
-        val beamsConcreteM3 = round2(totalBeamLen * beamWM * (beamDM - 0.08).coerceAtLeast(0.20))
+        val columnsConcreteM3 = round2(colCount * effColB * effColH * clearHeightM * floors)
+        val effBeamW = if (isMasonry) 0.25 else beamWM
+        val effBeamD = if (isMasonry) 0.25 else (beamDM - 0.08).coerceAtLeast(0.20)
+        val beamsConcreteM3 = round2(totalBeamLen * effBeamW * effBeamD)
         val slabsConcreteM3 = round2(totalBuiltAreaM2 * slabType.equivalentConcreteM)
-        val shearWallConcreteM3 = if (params.includeShearWall) {
+        val shearWallConcreteM3 = if (!isMasonry && params.includeShearWall) {
             round2(params.shearWallLengthPerFloorM * (params.shearWallThicknessCm / 100.0) * clearHeightM * floors)
         } else 0.0
 
@@ -527,15 +606,15 @@ object StructuralCalculator {
         )
         concreteItems.add(
             ConcreteItem(
-                titleFa = "ستون‌ها ($colCount عدد × $floors طبقه)",
+                titleFa = if (isMasonry) "کلاف‌های قائم بنایی ($colCount عدد × $floors طبقه)" else "ستون‌ها ($colCount عدد × $floors طبقه)",
                 volumeM3 = columnsConcreteM3,
                 cementBags50Kg = round1((columnsConcreteM3 * cementGrade) / 50.0),
-                noteFa = "مقطع ${params.columnWidthCm.roundToInt()}×${params.columnDepthCm.roundToInt()} cm",
+                noteFa = "مقطع ${(effColB * 100).roundToInt()}×${(effColH * 100).roundToInt()} cm",
             )
         )
         concreteItems.add(
             ConcreteItem(
-                titleFa = "تیرهای سازه‌ای",
+                titleFa = if (isMasonry) "کلاف‌های افقی بنایی" else "تیرهای سازه‌ای",
                 volumeM3 = beamsConcreteM3,
                 cementBags50Kg = round1((beamsConcreteM3 * cementGrade) / 50.0),
                 noteFa = "طول کل ${totalBeamLen.roundToInt()} متر",
@@ -564,20 +643,25 @@ object StructuralCalculator {
         val totalConcreteWithWaste = round2((totalStructuralConcreteM3 + leanConcreteM3) * 1.03)
         val totalCementBags = ceil(concreteItems.sumOf { it.cementBags50Kg } * 1.03).toInt()
         val sandM3 = round1(totalConcreteWithWaste * 0.48)
+        val sandTon = round1(sandM3 * 1.55)
         val gravelM3 = round1(totalConcreteWithWaste * 0.78)
+        val gravelTon = round1(gravelM3 * 1.50)
+        val totalSandWithMortarM3 = round1(sandM3 + mortarSandM3)
+        val totalSandWithMortarTon = round1(totalSandWithMortarM3 * 1.55)
+        val totalCementWithMortarBags = totalCementBags + ceil(mortarCementBags).toInt()
         val waterLiters = round1(totalConcreteWithWaste * 175.0)
 
         // ============================================================
-        // 6. FORMWORK AREAS (متراژ قالب‌بندی)
+        // 7. FORMWORK AREAS (متراژ قالب‌بندی)
         // ============================================================
-        val colFormworkM2 = round2(colCount * 2.0 * (bM + hM) * clearHeightM * floors)
-        val beamFormworkM2 = round2(totalBeamLen * (2.0 * beamDM + beamWM * 0.85))
+        val colFormworkM2 = round2(colCount * 2.0 * (effColB + effColH) * clearHeightM * floors)
+        val beamFormworkM2 = round2(totalBeamLen * (2.0 * (if (isMasonry) 0.25 else beamDM) + effBeamW * 0.85))
         val slabFormworkM2 = if (slabType.needsSoffitFormwork) {
             round2(totalBuiltAreaM2 * 0.92)
         } else {
             round2(params.planLengthM * 0.30 * floors * 2.0) // edge fascia for joist block
         }
-        val wallFormworkM2 = if (params.includeShearWall) {
+        val wallFormworkM2 = if (!isMasonry && params.includeShearWall) {
             round2(params.shearWallLengthPerFloorM * 2.0 * clearHeightM * floors)
         } else 0.0
 
@@ -588,14 +672,14 @@ object StructuralCalculator {
                 noteFa = "وجه جانبی پی ${foundationType.titleFa}",
             ),
             FormworkItem(
-                titleFa = "قالب‌بندی ستون‌ها",
+                titleFa = if (isMasonry) "قالب‌بندی کلاف‌های قائم" else "قالب‌بندی ستون‌ها",
                 areaM2 = colFormworkM2,
-                noteFa = "۴ وجه ستون × ارتفاع آزاد",
+                noteFa = "۴ وجه × ارتفاع آزاد",
             ),
             FormworkItem(
-                titleFa = "قالب‌بندی تیرها",
+                titleFa = if (isMasonry) "قالب‌بندی کلاف‌های افقی" else "قالب‌بندی تیرها",
                 areaM2 = beamFormworkM2,
-                noteFa = "کف و دو وجه جانبی تیر",
+                noteFa = "کف و دو وجه جانبی",
             ),
             FormworkItem(
                 titleFa = if (slabType.needsSoffitFormwork) "قالب‌بندی زیر سقف" else "قالب‌بندی لبه و پوتر سقف",
@@ -616,6 +700,7 @@ object StructuralCalculator {
         val totalFormworkM2 = round2(formworkItems.sumOf { it.areaM2 })
 
         return TakeoffResult(
+            structureSystem = structureSystem,
             listoferItems = listofer,
             diameterSummaries = diameterSummaries,
             totalRebarKg = totalRebarKg,
@@ -624,12 +709,19 @@ object StructuralCalculator {
             columnRebarKg = columnRebarKg,
             stirrupLayout = stirrupLayout,
             joistBlockSummary = joistBlockSummary,
+            wallPostSummary = wallPostSummary,
+            wallMasonrySummary = wallMasonrySummary,
             concreteItems = concreteItems,
             totalConcreteM3 = totalStructuralConcreteM3,
             leanConcreteM3 = leanConcreteM3,
             totalCementBags50Kg = totalCementBags,
             sandM3 = sandM3,
+            sandTon = sandTon,
             gravelM3 = gravelM3,
+            gravelTon = gravelTon,
+            totalSandWithMortarM3 = totalSandWithMortarM3,
+            totalSandWithMortarTon = totalSandWithMortarTon,
+            totalCementWithMortarBags = totalCementWithMortarBags,
             waterLiters = waterLiters,
             formworkItems = formworkItems,
             totalFormworkM2 = totalFormworkM2,
@@ -680,20 +772,37 @@ object StructuralCalculator {
         sb.appendLine("گزارش متره سازه و لیستوفر میلگرد")
         sb.appendLine("پروژه: ${params.projectName}")
         if (fileName.isNotBlank()) sb.appendLine("فایل پلان: $fileName")
+        sb.appendLine("نوع سازه: ${result.structureSystem.titleFa}")
         sb.appendLine("ابعاد پلان: ${params.planWidthM} × ${params.planLengthM} متر | طبقات: ${params.floors} | زیربنا: ${result.totalBuiltAreaM2} m²")
         sb.appendLine("────────────────────────────────")
         sb.appendLine("خلاصه مصالح:")
         sb.appendLine("• کل میلگرد (با پرت ${params.wastePercent}%): ${result.totalRebarWithWasteKg} kg (${result.totalStockBars12m} شاخه ۱۲ متری)")
         sb.appendLine("• شاخص میلگرد: ${result.steelIndexKgPerM2} kg/m²")
         sb.appendLine("• حجم کل بتن سازه‌ای: ${result.totalConcreteM3} m³ (+ بتن مگر: ${result.leanConcreteM3} m³)")
-        sb.appendLine("• تعداد کیسه سیمان ۵۰ کیلویی: ${result.totalCementBags50Kg} کیسه (عیار ${params.cementGradeKgPerM3})")
-        sb.appendLine("• شن و ماسه تقریبی: ماسه ${result.sandM3} m³ | شن ${result.gravelM3} m³")
+        sb.appendLine("• سیمان بتن: ${result.totalCementBags50Kg} کیسه | جمع با ملات دیوارچینی: ${result.totalCementWithMortarBags} کیسه")
+        sb.appendLine("• ماسه بتن: ${result.sandM3} m³ (${result.sandTon} تن) | جمع با ملات: ${result.totalSandWithMortarM3} m³ (${result.totalSandWithMortarTon} تن)")
+        sb.appendLine("• شن بتن: ${result.gravelM3} m³ (${result.gravelTon} تن)")
         sb.appendLine("• متراژ کل قالب‌بندی: ${result.totalFormworkM2} m²")
         sb.appendLine("────────────────────────────────")
-        sb.appendLine("جزئیات خاموت ستون‌ها (در هر ستون / طبقه):")
+        sb.appendLine("جزئیات خاموت و سنجاقی (در هر ستون/کلاف):")
+        sb.appendLine("• اورلپ میلگرد: ${result.stirrupLayout.lapSpliceFactor}d = ${result.stirrupLayout.lapLengthM} m")
         sb.appendLine("• طول ناحیه بحرانی (l₀): ${result.stirrupLayout.criticalLengthM} m با فاصله ${result.stirrupLayout.criticalSpacingCm} cm")
-        sb.appendLine("• تعداد خاموت: پایین ${result.stirrupLayout.countBottomCritical} + میانی ${result.stirrupLayout.countMiddle} + بالا ${result.stirrupLayout.countTopCritical} + چشمه اتصال ${result.stirrupLayout.countJoint} = ${result.stirrupLayout.totalPerColumnPerFloor} عدد")
         sb.appendLine("• کل خاموت پروژه: ${result.stirrupLayout.totalAllColumnsAllFloors} عدد (طول برش: ${result.stirrupLayout.stirrupCutLengthM} m)")
+        if (result.stirrupLayout.crosstiesTotalAllFloors > 0) {
+            sb.appendLine("• سنجاقی ستون‌ها: ${result.stirrupLayout.crosstiesTotalAllFloors} عدد (${result.stirrupLayout.crosstiesTotalWeightKg} kg)")
+        }
+        result.wallPostSummary?.let { wp ->
+            sb.appendLine("────────────────────────────────")
+            sb.appendLine("والپست و انکربولت (سازه بتنی):")
+            sb.appendLine("• پروفیل ${wp.profileTitle}: قائم ${wp.verticalCount} + افقی ${wp.horizontalCount} | طول کل ${wp.totalLengthM} m | وزن ${wp.totalWeightKg} kg")
+            sb.appendLine("• انکربولت M${wp.boltDiameterMm}: ${wp.anchorBoltCount} عدد | بست/ناودانی منقطع: ${wp.columnClipCount} عدد | میلگرد بستر: ${wp.bedJointRebarLengthM} m")
+        }
+        result.wallMasonrySummary?.let { wm ->
+            sb.appendLine("────────────────────────────────")
+            sb.appendLine("دیوارچینی (${wm.unitTitleFa}):")
+            sb.appendLine("• متراژ خالص دیوار: ${wm.netAreaM2} m² | تعداد: ${wm.totalUnits} ${wm.unitLabelFa}")
+            sb.appendLine("• ملات دیوارچینی: ${wm.mortarVolumeM3} m³ (سیمان ${wm.mortarCementBags50Kg} کیسه | ماسه ${wm.mortarSandM3} m³)")
+        }
         result.joistBlockSummary?.let { jb ->
             sb.appendLine("────────────────────────────────")
             sb.appendLine("تیرچه، پرکننده سقف و منفی اتکا:")

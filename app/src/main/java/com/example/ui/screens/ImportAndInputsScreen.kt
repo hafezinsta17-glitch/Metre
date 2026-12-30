@@ -69,6 +69,9 @@ import com.example.data.model.JoistDirection
 import com.example.data.model.JoistInfillType
 import com.example.data.model.SlabType
 import com.example.data.model.StructuralParams
+import com.example.data.model.StructureSystemType
+import com.example.data.model.WallPostProfile
+import com.example.data.model.WallUnitType
 import com.example.data.parser.CadPlanParser
 import com.example.ui.components.CadPlanPreviewCanvas
 import com.example.ui.components.ChoiceChipScroller
@@ -98,6 +101,7 @@ fun ImportAndInputsScreen(
     var expandColumns by remember { mutableStateOf(true) }
     var expandFoundation by remember { mutableStateOf(false) }
     var expandBeamsSlab by remember { mutableStateOf(false) }
+    var expandWall by remember { mutableStateOf(false) }
 
     val (previewLines, previewCols) = remember(cad, params) {
         if (cad.lines.isNotEmpty() || cad.columns.isNotEmpty()) {
@@ -388,14 +392,22 @@ fun ImportAndInputsScreen(
             // 1. General & Floors
             item {
                 CollapsibleSectionCard(
-                    title = "مشخصات کلی و طبقات",
-                    subtitle = "${params.floors} طبقه • ${params.planWidthM}×${params.planLengthM} متر • زیربنا ${(params.planWidthM * params.planLengthM * params.floors).toInt()} m²",
+                    title = "مشخصات کلی، نوع سازه و طبقات",
+                    subtitle = "${params.structureSystemEnum().titleFa} • ${params.floors} طبقه • ${params.planWidthM}×${params.planLengthM} متر",
                     icon = Icons.Filled.Apartment,
                     accentColor = MaterialTheme.colorScheme.primary,
                     expanded = expandGeneral,
                     onToggle = { expandGeneral = !expandGeneral },
                     testTag = "section_general",
                 ) {
+                    ChoiceChipScroller(
+                        label = "نوع سازه",
+                        options = StructureSystemType.entries,
+                        selected = params.structureSystemEnum(),
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        optionLabel = { it.titleFa },
+                        onSelect = { s -> onUpdateParams { it.copy(structureSystem = s.name) } },
+                    )
                     IntStepperRow(
                         label = "تعداد طبقات سازه",
                         value = params.floors,
@@ -591,6 +603,38 @@ fun ImportAndInputsScreen(
                             onCheckedChange = { c -> onUpdateParams { it.copy(includeCrossties = c) } },
                             modifier = Modifier.testTag("crossties_switch"),
                         )
+                    }
+                    IntStepperRow(
+                        label = "ضریب اورلپ / همپوشانی (× قطر میلگرد)",
+                        value = params.lapSpliceFactor,
+                        unit = "× d",
+                        minValue = 30,
+                        maxValue = 65,
+                        step = 5,
+                        testTagPrefix = "lap_factor",
+                        onValueChange = { v -> onUpdateParams { it.copy(lapSpliceFactor = v) } },
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "طول اورلپ محاسبه‌شده",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LtrMonoText(
+                                text = "${params.lapSpliceFactor} × Ø${if (params.structureSystemEnum() == StructureSystemType.MASONRY) 14 else params.mainBarDiameterMm} = ${String.format(Locale.US, "%.2f", state.result.stirrupLayout.lapLengthM)} m",
+                                style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                     }
                 }
             }
@@ -844,6 +888,76 @@ fun ImportAndInputsScreen(
                             decimals = 0,
                             testTagPrefix = "wall_len",
                             onValueChange = { v -> onUpdateParams { it.copy(shearWallLengthPerFloorM = v) } },
+                        )
+                    }
+                }
+            }
+
+            // 5. Wall Masonry, Wallpost & Anchor Bolts
+            item {
+                CollapsibleSectionCard(
+                    title = if (params.structureSystemEnum() == StructureSystemType.CONCRETE) "دیوارچینی، والپست و انکربولت" else "دیوارچینی (آجر / بلوک)",
+                    subtitle = buildString {
+                        append(params.wallUnitTypeEnum().titleFa)
+                        append(" • بازشو ${params.wallOpeningPercent.toInt()}%")
+                        if (params.structureSystemEnum() == StructureSystemType.CONCRETE) {
+                            append(" • والپست ${params.wallPostProfileEnum().titleFa}")
+                        }
+                    },
+                    icon = Icons.Filled.GridView,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    expanded = expandWall,
+                    onToggle = { expandWall = !expandWall },
+                    testTag = "section_wall_masonry",
+                ) {
+                    ChoiceChipScroller(
+                        label = "نوع آجر یا بلوک دیواری",
+                        options = WallUnitType.entries,
+                        selected = params.wallUnitTypeEnum(),
+                        accentColor = MaterialTheme.colorScheme.tertiary,
+                        optionLabel = { it.titleFa },
+                        onSelect = { w -> onUpdateParams { it.copy(wallUnitType = w.name) } },
+                    )
+                    DoubleStepperRow(
+                        label = "درصد کسر بازشوها (در و پنجره)",
+                        value = params.wallOpeningPercent,
+                        unit = "درصد",
+                        minValue = 0.0,
+                        maxValue = 45.0,
+                        step = 5.0,
+                        decimals = 0,
+                        testTagPrefix = "wall_opening",
+                        onValueChange = { v -> onUpdateParams { it.copy(wallOpeningPercent = v) } },
+                    )
+                    DoubleStepperRow(
+                        label = "ضریب دیوار داخلی (نسبت به پیرامون)",
+                        value = params.interiorWallRatio,
+                        unit = "برابر",
+                        minValue = 0.0,
+                        maxValue = 2.0,
+                        step = 0.2,
+                        decimals = 1,
+                        testTagPrefix = "interior_wall_ratio",
+                        onValueChange = { v -> onUpdateParams { it.copy(interiorWallRatio = v) } },
+                    )
+                    if (params.structureSystemEnum() == StructureSystemType.CONCRETE) {
+                        ChoiceChipScroller(
+                            label = "پروفیل والپست (وادار سازه بتنی)",
+                            options = WallPostProfile.entries,
+                            selected = params.wallPostProfileEnum(),
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            optionLabel = { it.titleFa },
+                            isMono = true,
+                            onSelect = { p -> onUpdateParams { it.copy(wallPostProfile = p.name) } },
+                        )
+                        ChoiceChipScroller(
+                            label = "قطر انکربولت / رول‌بولت",
+                            options = listOf(10, 12, 16),
+                            selected = params.boltDiameterMm,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            optionLabel = { "M$it" },
+                            isMono = true,
+                            onSelect = { d -> onUpdateParams { it.copy(boltDiameterMm = d) } },
                         )
                     }
                 }
