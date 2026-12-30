@@ -446,7 +446,7 @@ fun ImportAndInputsScreen(
                         unit = "متر",
                         minValue = 4.0,
                         maxValue = 60.0,
-                        step = 0.5,
+                        step = 0.1,
                         testTagPrefix = "plan_width",
                         onValueChange = { v -> onUpdateParams { it.copy(planWidthM = v, customBeamLengthPerFloorM = 0.0) } },
                     )
@@ -456,7 +456,7 @@ fun ImportAndInputsScreen(
                         unit = "متر",
                         minValue = 4.0,
                         maxValue = 80.0,
-                        step = 0.5,
+                        step = 0.1,
                         testTagPrefix = "plan_length",
                         onValueChange = { v -> onUpdateParams { it.copy(planLengthM = v, customBeamLengthPerFloorM = 0.0) } },
                     )

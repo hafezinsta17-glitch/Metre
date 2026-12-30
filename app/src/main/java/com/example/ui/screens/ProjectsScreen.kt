@@ -43,8 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.ProjectEntity
 import com.example.ui.components.LtrMonoText
 import com.example.ui.theme.MonoLabelStyle
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.example.util.JalaliDateUtil
 import java.util.Locale
 
 @Composable
@@ -64,8 +63,6 @@ fun ProjectsScreen(
                 it.sourceFileName.contains(searchQuery, ignoreCase = true)
         }
     }
-
-    val dateFormatter = remember { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -214,7 +211,7 @@ fun ProjectsScreen(
                                     }
                                 }
                                 LtrMonoText(
-                                    text = dateFormatter.format(Date(project.updatedAt)),
+                                    text = JalaliDateUtil.formatJalaliDateTime(project.updatedAt),
                                     style = MonoLabelStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

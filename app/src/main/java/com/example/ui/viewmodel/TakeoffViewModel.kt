@@ -6,7 +6,11 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.calculator.ConcreteCostMode
+import com.example.data.calculator.CostEstimateSummary
+import com.example.data.calculator.CostEstimator
 import com.example.data.calculator.StructuralCalculator
+import com.example.data.export.CostPdfReportGenerator
 import com.example.data.export.PdfReportGenerator
 import com.example.data.local.OfficeProfile
 import com.example.data.local.OfficeProfileRepository
@@ -19,6 +23,7 @@ import com.example.data.model.SlabType
 import com.example.data.model.StructuralParams
 import com.example.data.model.TakeoffResult
 import com.example.data.parser.CadPlanParser
+import com.example.data.repository.MaterialPriceRepository
 import com.example.data.repository.ProjectRepository
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +33,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,6 +44,7 @@ enum class AppTab(val labelFa: String) {
     PLAN("ورود پلان"),
     LISTOFER("لیستوفر"),
     CONCRETE("بتن و قالب"),
+    COST("هزینه"),
     PROJECTS("پروژه‌ها"),
 }
 
@@ -53,13 +60,17 @@ data class TakeoffUiState(
     val editingProjectId: Int = 0,
     val showSaveDialog: Boolean = false,
     val showOfficeScreen: Boolean = false,
+    val showAboutScreen: Boolean = false,
     val showExportDialog: Boolean = false,
+    val exportCostReport: Boolean = false,
     val isExportingPdf: Boolean = false,
+    val priceResetVersion: Int = 0,
 )
 
 class TakeoffViewModel(
     private val repository: ProjectRepository,
     private val officeProfileRepository: OfficeProfileRepository,
+    private val materialPriceRepository: MaterialPriceRepository,
 ) : ViewModel() {
 
     private val moshi: Moshi = Moshi.Builder().build()
@@ -73,6 +84,21 @@ class TakeoffViewModel(
 
     val officeProfile: StateFlow<OfficeProfile> = officeProfileRepository.officeProfileFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OfficeProfile())
+
+    val materialPrices: StateFlow<Map<String, Long>> = materialPriceRepository.priceMapFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val costEstimate: StateFlow<CostEstimateSummary> = combine(_uiState, materialPrices) { state, prices ->
+        CostEstimator.calculate(state.params, state.result, prices)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = CostEstimator.calculate(
+            StructuralParams(),
+            StructuralCalculator.calculate(StructuralParams()),
+            emptyMap(),
+        ),
+    )
 
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent = _toastEvent.asSharedFlow()
@@ -119,11 +145,38 @@ class TakeoffViewModel(
     }
 
     fun setShowOfficeScreen(show: Boolean) {
-        _uiState.update { it.copy(showOfficeScreen = show) }
+        _uiState.update { it.copy(showOfficeScreen = show, showAboutScreen = if (show) false else it.showAboutScreen) }
     }
 
-    fun setShowExportDialog(show: Boolean) {
-        _uiState.update { it.copy(showExportDialog = show) }
+    fun setShowAboutScreen(show: Boolean) {
+        _uiState.update { it.copy(showAboutScreen = show, showOfficeScreen = if (show) false else it.showOfficeScreen) }
+    }
+
+    fun setShowExportDialog(show: Boolean, isCostReport: Boolean = false) {
+        _uiState.update { it.copy(showExportDialog = show, exportCostReport = if (show) isCostReport else it.exportCostReport) }
+    }
+
+    fun updateMaterialPrice(materialKey: String, unitPriceRial: Long) {
+        viewModelScope.launch {
+            materialPriceRepository.setPrice(materialKey, unitPriceRial)
+        }
+    }
+
+    fun setConcreteCostMode(mode: ConcreteCostMode) {
+        viewModelScope.launch {
+            materialPriceRepository.setPrice(
+                CostEstimator.KEY_CONCRETE_MODE,
+                if (mode == ConcreteCostMode.READY_MIX) 1L else 0L,
+            )
+        }
+    }
+
+    fun clearAllMaterialPrices() {
+        viewModelScope.launch {
+            materialPriceRepository.clearAll()
+            _uiState.update { it.copy(priceResetVersion = it.priceResetVersion + 1) }
+            _toastEvent.emit("تمام قیمت‌های ذخیره‌شده پاک‌سازی شدند")
+        }
     }
 
     fun exportPdf(
@@ -142,6 +195,8 @@ class TakeoffViewModel(
         )
         val updatedResult = StructuralCalculator.calculate(updatedParams)
         val profile = officeProfile.value
+        val prices = materialPrices.value
+        val isCost = currentState.exportCostReport
 
         _uiState.update {
             it.copy(
@@ -155,14 +210,26 @@ class TakeoffViewModel(
             try {
                 val appContext = context.applicationContext
                 val pdfFile = withContext(Dispatchers.IO) {
-                    PdfReportGenerator.generateReportPdf(
-                        context = appContext,
-                        params = updatedParams,
-                        result = updatedResult,
-                        officeProfile = profile,
-                        clientNameOverride = cleanClient,
-                        sourceFileName = currentState.cadPlan.fileName,
-                    )
+                    if (isCost) {
+                        val estimate = CostEstimator.calculate(updatedParams, updatedResult, prices)
+                        CostPdfReportGenerator.generateCostReportPdf(
+                            context = appContext,
+                            params = updatedParams,
+                            result = updatedResult,
+                            estimate = estimate,
+                            officeProfile = profile,
+                            clientNameOverride = cleanClient,
+                        )
+                    } else {
+                        PdfReportGenerator.generateReportPdf(
+                            context = appContext,
+                            params = updatedParams,
+                            result = updatedResult,
+                            officeProfile = profile,
+                            clientNameOverride = cleanClient,
+                            sourceFileName = currentState.cadPlan.fileName,
+                        )
+                    }
                 }
                 _uiState.update { it.copy(isExportingPdf = false, showExportDialog = false) }
                 onPdfReady(pdfFile)
@@ -343,12 +410,22 @@ class TakeoffViewModel(
 
     fun buildShareReport(): String {
         val state = _uiState.value
-        return StructuralCalculator.formatShareReport(
-            params = state.params,
-            result = state.result,
-            fileName = state.cadPlan.fileName,
-            officeProfile = officeProfile.value,
-        )
+        return if (state.exportCostReport) {
+            val estimate = CostEstimator.calculate(state.params, state.result, materialPrices.value)
+            CostEstimator.formatShareCostReport(
+                params = state.params,
+                result = state.result,
+                estimate = estimate,
+                officeProfile = officeProfile.value,
+            )
+        } else {
+            StructuralCalculator.formatShareReport(
+                params = state.params,
+                result = state.result,
+                fileName = state.cadPlan.fileName,
+                officeProfile = officeProfile.value,
+            )
+        }
     }
 
     private fun applyParsedDefaults(current: StructuralParams, parsed: CadPlanData): StructuralParams {
@@ -387,10 +464,11 @@ class TakeoffViewModel(
     class Factory(
         private val repository: ProjectRepository,
         private val officeProfileRepository: OfficeProfileRepository,
+        private val materialPriceRepository: MaterialPriceRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return TakeoffViewModel(repository, officeProfileRepository) as T
+            return TakeoffViewModel(repository, officeProfileRepository, materialPriceRepository) as T
         }
     }
 }

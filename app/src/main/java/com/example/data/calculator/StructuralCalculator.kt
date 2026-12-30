@@ -1,6 +1,7 @@
 package com.example.data.calculator
 
 import com.example.data.local.OfficeProfile
+import com.example.util.JalaliDateUtil
 import com.example.data.model.ColumnStirrupLayout
 import com.example.data.model.ConcreteItem
 import com.example.data.model.DiameterSummary
@@ -785,6 +786,7 @@ object StructuralCalculator {
             sb.appendLine("════════════════════════════════")
         }
         sb.appendLine("گزارش متره سازه و لیستوفر میلگرد")
+        sb.appendLine("تاریخ گزارش: ${JalaliDateUtil.formatJalaliDate()}")
         sb.appendLine("پروژه: ${params.projectName}")
         if (params.clientName.isNotBlank()) sb.appendLine("نام مشتری / کارفرما: ${params.clientName}")
         if (fileName.isNotBlank()) sb.appendLine("فایل پلان: $fileName")

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Save
@@ -47,7 +48,9 @@ import java.io.File
 import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -82,7 +85,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.ui.screens.AboutDeveloperScreen
 import com.example.ui.screens.ConcreteFormworkScreen
+import com.example.ui.screens.CostEstimateScreen
 import com.example.ui.screens.ImportAndInputsScreen
 import com.example.ui.screens.ListoferScreen
 import com.example.ui.screens.OfficeProfileScreen
@@ -96,6 +101,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedProjects by viewModel.savedProjects.collectAsStateWithLifecycle()
     val officeProfile by viewModel.officeProfile.collectAsStateWithLifecycle()
+    val costEstimate by viewModel.costEstimate.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -106,7 +112,8 @@ fun MainApp(viewModel: TakeoffViewModel) {
     }
 
     // Back from secondary tabs returns to Plan tab
-    BackHandler(enabled = !state.showOfficeScreen && state.activeTab != AppTab.PLAN) {
+    val isOverlayOpen = state.showOfficeScreen || state.showAboutScreen
+    BackHandler(enabled = !isOverlayOpen && state.activeTab != AppTab.PLAN) {
         viewModel.selectTab(AppTab.PLAN)
     }
 
@@ -164,7 +171,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                if (!state.showOfficeScreen && logoFile != null) {
+                                if (!isOverlayOpen && logoFile != null) {
                                     AsyncImage(
                                         model = logoFile,
                                         contentDescription = "لوگوی دفتر فنی",
@@ -175,13 +182,16 @@ fun MainApp(viewModel: TakeoffViewModel) {
                                     )
                                 }
                                 Text(
-                                    text = if (state.showOfficeScreen) {
-                                        "دفتر فنی مهندسی"
-                                    } else when (state.activeTab) {
-                                        AppTab.PLAN -> officeProfile.officeName.ifBlank { stringResource(R.string.app_name) }
-                                        AppTab.LISTOFER -> "لیستوفر میلگرد"
-                                        AppTab.CONCRETE -> "بتن، سیمان و قالب"
-                                        AppTab.PROJECTS -> "پروژه‌های ذخیره‌شده"
+                                    text = when {
+                                        state.showOfficeScreen -> "دفتر فنی مهندسی"
+                                        state.showAboutScreen -> "درباره توسعه‌دهنده"
+                                        else -> when (state.activeTab) {
+                                            AppTab.PLAN -> officeProfile.officeName.ifBlank { stringResource(R.string.app_name) }
+                                            AppTab.LISTOFER -> "لیستوفر میلگرد"
+                                            AppTab.CONCRETE -> "بتن و قالب"
+                                            AppTab.COST -> "برآورد هزینه"
+                                            AppTab.PROJECTS -> "پروژه‌ها"
+                                        }
                                     },
                                     style = MaterialTheme.typography.titleLarge,
                                     maxLines = 1,
@@ -190,7 +200,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                             }
                         },
                         actions = {
-                            if (!state.showOfficeScreen) {
+                            if (!isOverlayOpen) {
                                 IconButton(
                                     onClick = { viewModel.setShowOfficeScreen(true) },
                                     modifier = Modifier.testTag("top_office_button"),
@@ -199,7 +209,12 @@ fun MainApp(viewModel: TakeoffViewModel) {
                                 }
                                 if (state.activeTab != AppTab.PROJECTS) {
                                     IconButton(
-                                        onClick = { viewModel.setShowExportDialog(true) },
+                                        onClick = {
+                                            viewModel.setShowExportDialog(
+                                                show = true,
+                                                isCostReport = state.activeTab == AppTab.COST,
+                                            )
+                                        },
                                         modifier = Modifier.testTag("top_pdf_button"),
                                     ) {
                                         Icon(Icons.Filled.PictureAsPdf, contentDescription = "خروجی PDF گزارش")
@@ -211,6 +226,12 @@ fun MainApp(viewModel: TakeoffViewModel) {
                                         Icon(Icons.Filled.Save, contentDescription = "ذخیره پروژه")
                                     }
                                 }
+                                IconButton(
+                                    onClick = { viewModel.setShowAboutScreen(true) },
+                                    modifier = Modifier.testTag("top_about_button"),
+                                ) {
+                                    Icon(Icons.Outlined.Info, contentDescription = "درباره توسعه‌دهنده")
+                                }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -220,7 +241,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                     )
                 },
                 floatingActionButton = {
-                    if (!state.showOfficeScreen && state.activeTab == AppTab.PROJECTS) {
+                    if (!isOverlayOpen && state.activeTab == AppTab.PROJECTS) {
                         FloatingActionButton(
                             onClick = { viewModel.startNewProject() },
                             modifier = Modifier.testTag("fab_new_project"),
@@ -230,7 +251,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                     }
                 },
                 bottomBar = {
-                    if (!useRail && !state.showOfficeScreen) {
+                    if (!useRail && !isOverlayOpen) {
                         NavigationBar {
                             AppTab.entries.forEach { tab ->
                                 val selected = state.activeTab == tab
@@ -256,7 +277,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    if (useRail && !state.showOfficeScreen) {
+                    if (useRail && !isOverlayOpen) {
                         NavigationRail(modifier = Modifier.fillMaxHeight()) {
                             AppTab.entries.forEach { tab ->
                                 val selected = state.activeTab == tab
@@ -277,16 +298,18 @@ fun MainApp(viewModel: TakeoffViewModel) {
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        if (state.showOfficeScreen) {
-                            OfficeProfileScreen(
+                        when {
+                            state.showOfficeScreen -> OfficeProfileScreen(
                                 initialProfile = officeProfile,
                                 onSave = { viewModel.saveOfficeProfile(it) },
                                 onPickLogoUri = { viewModel.importOfficeLogo(it) },
                                 onRemoveLogo = { viewModel.removeOfficeLogo() },
                                 onBack = { viewModel.setShowOfficeScreen(false) },
                             )
-                        } else {
-                            Crossfade(targetState = state.activeTab, label = "tab_fade") { tab ->
+                            state.showAboutScreen -> AboutDeveloperScreen(
+                                onBack = { viewModel.setShowAboutScreen(false) },
+                            )
+                            else -> Crossfade(targetState = state.activeTab, label = "tab_fade") { tab ->
                                 when (tab) {
                                     AppTab.PLAN -> ImportAndInputsScreen(
                                         state = state,
@@ -302,11 +325,21 @@ fun MainApp(viewModel: TakeoffViewModel) {
                                         state = state,
                                         onSelectCategory = { viewModel.selectCategory(it) },
                                         onSelectDiameter = { viewModel.selectDiameterFilter(it) },
-                                        onShareReport = { viewModel.setShowExportDialog(true) },
+                                        onShareReport = { viewModel.setShowExportDialog(true, isCostReport = false) },
                                     )
                                     AppTab.CONCRETE -> ConcreteFormworkScreen(
                                         state = state,
-                                        onShareReport = { viewModel.setShowExportDialog(true) },
+                                        onShareReport = { viewModel.setShowExportDialog(true, isCostReport = false) },
+                                    )
+                                    AppTab.COST -> CostEstimateScreen(
+                                        projectName = state.params.projectName,
+                                        builtAreaM2 = state.result.totalBuiltAreaM2,
+                                        estimate = costEstimate,
+                                        priceResetVersion = state.priceResetVersion,
+                                        onPriceChange = { key, price -> viewModel.updateMaterialPrice(key, price) },
+                                        onConcreteModeChange = { viewModel.setConcreteCostMode(it) },
+                                        onClearAllPrices = { viewModel.clearAllMaterialPrices() },
+                                        onExportPdf = { viewModel.setShowExportDialog(true, isCostReport = true) },
                                     )
                                     AppTab.PROJECTS -> ProjectsScreen(
                                         projects = savedProjects,
@@ -333,6 +366,7 @@ fun MainApp(viewModel: TakeoffViewModel) {
 
             if (state.showExportDialog) {
                 ExportPdfDialog(
+                    dialogTitle = if (state.exportCostReport) "خروجی PDF برآورد هزینه" else "خروجی PDF و اشتراک‌گذاری",
                     initialProjectName = state.params.projectName,
                     initialClientName = state.params.clientName,
                     officeName = officeProfile.officeName,
@@ -366,6 +400,7 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.PLAN -> if (selected) Icons.Filled.Architecture else Icons.Outlined.Architecture
     AppTab.LISTOFER -> if (selected) Icons.Filled.FormatListNumbered else Icons.Outlined.FormatListNumbered
     AppTab.CONCRETE -> if (selected) Icons.Filled.Layers else Icons.Outlined.Layers
+    AppTab.COST -> if (selected) Icons.Filled.Payments else Icons.Outlined.Payments
     AppTab.PROJECTS -> if (selected) Icons.Filled.FolderOpen else Icons.Outlined.FolderOpen
 }
 
@@ -406,6 +441,7 @@ private fun SaveProjectDialog(
 
 @Composable
 private fun ExportPdfDialog(
+    dialogTitle: String = "خروجی PDF و اشتراک‌گذاری",
     initialProjectName: String,
     initialClientName: String,
     officeName: String,
@@ -428,7 +464,7 @@ private fun ExportPdfDialog(
                 tint = MaterialTheme.colorScheme.primary,
             )
         },
-        title = { Text("خروجی PDF و اشتراک‌گذاری") },
+        title = { Text(dialogTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(

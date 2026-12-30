@@ -19,10 +19,9 @@ import com.example.data.local.OfficeProfile
 import com.example.data.model.JoistInfillType
 import com.example.data.model.StructuralParams
 import com.example.data.model.TakeoffResult
+import com.example.util.JalaliDateUtil
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -74,7 +73,7 @@ object PdfReportGenerator {
         val boldFont = Typeface.create(baseFont, Typeface.BOLD)
         val logoBitmap = loadLogoBitmap(officeProfile.logoPath)
 
-        val dateStr = SimpleDateFormat("yyyy/MM/dd", Locale.US).format(Date())
+        val dateStr = JalaliDateUtil.formatJalaliDate()
         val effectiveClient = clientNameOverride.trim().ifBlank { params.clientName.trim() }
 
         val doc = PdfDocument()

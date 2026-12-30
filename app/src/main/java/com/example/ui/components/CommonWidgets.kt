@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.MonoMetricStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun LtrMonoText(
@@ -264,7 +265,7 @@ fun DoubleStepperRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
-                        val next = ((value - step) * 100).toInt() / 100.0
+                        val next = ((value - step) * 100.0).roundToInt() / 100.0
                         onValueChange(next.coerceAtLeast(minValue))
                     },
                     enabled = value > minValue + 0.001,
@@ -293,7 +294,7 @@ fun DoubleStepperRow(
                 }
                 IconButton(
                     onClick = {
-                        val next = ((value + step) * 100).toInt() / 100.0
+                        val next = ((value + step) * 100.0).roundToInt() / 100.0
                         onValueChange(next.coerceAtMost(maxValue))
                     },
                     enabled = value < maxValue - 0.001,
