@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CropSquare
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Share
@@ -39,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.model.JoistBlockSummary
+import com.example.data.model.JoistInfillType
 import com.example.ui.components.ColumnStirrupElevationCanvas
 import com.example.ui.components.HorizontalMetricBar
 import com.example.ui.components.KpiTile
@@ -199,6 +202,13 @@ fun ConcreteFormworkScreen(
                 }
             }
 
+            // Joist, Block/EPS Foam & Negative Support Reinforcement (منفی اتکا)
+            result.joistBlockSummary?.let { jb ->
+                item {
+                    JoistBlockBreakdownCard(summary = jb, floors = state.params.floors)
+                }
+            }
+
             // Concrete volume breakdown
             item {
                 Card(
@@ -302,6 +312,143 @@ private fun MiniTealMetric(label: String, value: String, modifier: Modifier = Mo
                 color = Color(0xFFCCFBF1),
                 maxLines = 1,
             )
+        }
+    }
+}
+
+@Composable
+private fun JoistBlockBreakdownCard(
+    summary: JoistBlockSummary,
+    floors: Int,
+) {
+    val isFoam = summary.infillType == JoistInfillType.EPS_FOAM
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("joist_block_summary_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column {
+                    Text("متره تیرچه، ${if (isFoam) "فوم (یونولیت)" else "بلوک"} و منفی اتکا", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${summary.directionLabelFa} • آکس ${summary.joistSpacingCm.toInt()} cm • کل $floors سقف",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Joists row
+            SummaryHighlightBlock(
+                title = "تیرچه‌های سقفی",
+                accent = MaterialTheme.colorScheme.primary,
+                rows = listOf(
+                    "تعداد در هر طبقه / کل طبقات" to "${summary.joistCountPerFloor} / ${summary.totalJoistCount} عدد",
+                    "طول هر تیرچه (با ۱۵cm نشیمن)" to "${String.format(Locale.US, "%.2f", summary.joistUnitLengthM)} m",
+                    "متراژ کل تیرچه‌ریزی" to "${String.format(Locale.US, "%,.1f", summary.totalJoistLengthM)} m",
+                ),
+            )
+
+            // Block or EPS Foam row
+            if (isFoam) {
+                SummaryHighlightBlock(
+                    title = "فوم (یونولیت سقفی) و دانسیته",
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    rows = listOf(
+                        "ابعاد هر ورق فوم" to "${summary.infillWidthCm.toInt()}×${summary.infillUnitLengthCm.toInt()}×${summary.blockHeightCm.toInt()} cm",
+                        "تعداد کل (با ۳% پرت)" to "${summary.totalInfillCount} ورق ۲ متری",
+                        "دانسیته انتخابی" to "${summary.foamDensityKgPerM3} kg/m³",
+                        "حجم کل فوم" to "${String.format(Locale.US, "%.2f", summary.foamTotalVolumeM3)} m³",
+                        "وزن هر ورق / وزن کل فوم" to "${String.format(Locale.US, "%.2f", summary.foamSingleWeightKg)} / ${String.format(Locale.US, "%.1f", summary.foamTotalWeightKg)} kg",
+                    ),
+                )
+            } else {
+                SummaryHighlightBlock(
+                    title = "بلوک سقفی (سفالی / سیمانی)",
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    rows = listOf(
+                        "ابعاد هر بلوک" to "${summary.infillWidthCm.toInt()}×${summary.infillUnitLengthCm.toInt()}×${summary.blockHeightCm.toInt()} cm",
+                        "تعداد در هر طبقه" to "${summary.infillCountPerFloor} عدد",
+                        "تعداد کل (با ۵% پرت)" to "${String.format(Locale.US, "%,d", summary.totalInfillCount)} عدد",
+                    ),
+                )
+            }
+
+            // Negative support reinforcement (منفی اتکا)
+            SummaryHighlightBlock(
+                title = "آرماتور منفی اتکا (Ø${summary.negativeBarDiameterMm})",
+                accent = MaterialTheme.colorScheme.secondary,
+                rows = listOf(
+                    "تکیه‌گاه میانی (S-N1)" to "${summary.interiorSupportCount} عدد × ${String.format(Locale.US, "%.2f", summary.interiorNegLengthM)} m",
+                    "تکیه‌گاه کناری (S-N2)" to "${summary.exteriorSupportCount} عدد × ${String.format(Locale.US, "%.2f", summary.exteriorNegLengthM)} m",
+                    "جمع تعداد / وزن کل منفی اتکا" to "${summary.totalNegativeCount} شاخه | ${String.format(Locale.US, "%,.1f", summary.totalNegativeWeightKg)} kg",
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryHighlightBlock(
+    title: String,
+    accent: Color,
+    rows: List<Pair<String, String>>,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = accent,
+                fontWeight = FontWeight.Bold,
+            )
+            rows.forEach { (label, value) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val isPureAscii = value.all { it.code < 128 || it == '×' || it == 'Ø' || it == '³' || it == '²' }
+                    if (isPureAscii) {
+                        LtrMonoText(
+                            text = value,
+                            style = MonoLabelStyle.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    } else {
+                        Text(
+                            text = value,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
         }
     }
 }

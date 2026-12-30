@@ -14,6 +14,16 @@ enum class SlabType(val titleFa: String, val equivalentConcreteM: Double, val ne
     WAFFLE("وافل / یوبوت", 0.22, true, 14.5),
 }
 
+enum class JoistInfillType(val titleFa: String, val unitLengthCm: Double) {
+    CLAY_BLOCK("بلوک سفالی / سیمانی", 20.0),
+    EPS_FOAM("فوم (یونولیت سقفی)", 200.0),
+}
+
+enum class JoistDirection(val titleFa: String) {
+    SPAN_X("جهت عرضی (X)"),
+    SPAN_Y("جهت طولی (Y)"),
+}
+
 enum class CadFileKind {
     NONE,
     DWG_BINARY,
@@ -105,6 +115,7 @@ data class StructuralParams(
     val stripWidthCm: Double = 120.0,
     val isolatedSizeCm: Double = 180.0,
     val foundationBarDiameterMm: Int = 16,
+    val foundationStirrupDiameterMm: Int = 10,
     val foundationBarSpacingCm: Double = 15.0,
     val includeLeanConcrete: Boolean = true,
     // Beams & Slab
@@ -115,6 +126,14 @@ data class StructuralParams(
     val beamStirrupSpacingCm: Double = 15.0,
     val customBeamLengthPerFloorM: Double = 0.0, // 0 means auto from grid
     val slabType: String = SlabType.JOIST_BLOCK.name,
+    // Joist-Block / EPS Foam & Negative Support Reinforcement (منفی اتکا)
+    val joistInfillType: String = JoistInfillType.CLAY_BLOCK.name,
+    val joistDirection: String = JoistDirection.SPAN_X.name,
+    val joistSpacingCm: Double = 50.0, // 50 or 60 cm
+    val blockHeightCm: Double = 25.0, // 20 or 25 cm
+    val foamDensityKgPerM3: Int = 15, // 12, 15, 20, 25 kg/m³
+    val negativeBarDiameterMm: Int = 12, // 10, 12, 14 mm
+    val negativeBarsPerJoist: Int = 1, // 1 or 2 bars per joist support
     // Concrete & Cement
     val cementGradeKgPerM3: Int = 350, // 300, 350, 400
     val includeShearWall: Boolean = false,
@@ -126,6 +145,12 @@ data class StructuralParams(
 
     fun slabTypeEnum(): SlabType =
         runCatching { SlabType.valueOf(slabType) }.getOrDefault(SlabType.JOIST_BLOCK)
+
+    fun joistInfillTypeEnum(): JoistInfillType =
+        runCatching { JoistInfillType.valueOf(joistInfillType) }.getOrDefault(JoistInfillType.CLAY_BLOCK)
+
+    fun joistDirectionEnum(): JoistDirection =
+        runCatching { JoistDirection.valueOf(joistDirection) }.getOrDefault(JoistDirection.SPAN_X)
 
     val effectiveBeamLengthPerFloorM: Double
         get() = if (customBeamLengthPerFloorM > 0.0) {
@@ -190,6 +215,33 @@ data class FormworkItem(
     val noteFa: String,
 )
 
+data class JoistBlockSummary(
+    val directionLabelFa: String,
+    val joistUnitLengthM: Double,
+    val joistCountPerFloor: Int,
+    val totalJoistCount: Int,
+    val totalJoistLengthM: Double,
+    val joistSpacingCm: Double,
+    val infillType: JoistInfillType,
+    val blockHeightCm: Double,
+    val infillWidthCm: Double,
+    val infillUnitLengthCm: Double,
+    val infillCountPerFloor: Int,
+    val totalInfillCount: Int,
+    val foamDensityKgPerM3: Int,
+    val foamTotalVolumeM3: Double,
+    val foamSingleWeightKg: Double,
+    val foamTotalWeightKg: Double,
+    val negativeBarDiameterMm: Int,
+    val negativeBarsPerJoist: Int,
+    val interiorSupportCount: Int,
+    val exteriorSupportCount: Int,
+    val interiorNegLengthM: Double,
+    val exteriorNegLengthM: Double,
+    val totalNegativeCount: Int,
+    val totalNegativeWeightKg: Double,
+)
+
 data class TakeoffResult(
     val listoferItems: List<ListoferItem>,
     val diameterSummaries: List<DiameterSummary>,
@@ -198,6 +250,7 @@ data class TakeoffResult(
     val totalStockBars12m: Int,
     val columnRebarKg: Double,
     val stirrupLayout: ColumnStirrupLayout,
+    val joistBlockSummary: JoistBlockSummary? = null,
     val concreteItems: List<ConcreteItem>,
     val totalConcreteM3: Double,
     val leanConcreteM3: Double,

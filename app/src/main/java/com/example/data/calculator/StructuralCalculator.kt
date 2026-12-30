@@ -6,8 +6,12 @@ import com.example.data.model.DiameterSummary
 import com.example.data.model.ElementCategory
 import com.example.data.model.FormworkItem
 import com.example.data.model.FoundationType
+import com.example.data.model.JoistBlockSummary
+import com.example.data.model.JoistDirection
+import com.example.data.model.JoistInfillType
 import com.example.data.model.ListoferItem
 import com.example.data.model.RebarShapeType
+import com.example.data.model.SlabType
 import com.example.data.model.StructuralParams
 import com.example.data.model.TakeoffResult
 import java.util.Locale
@@ -249,7 +253,7 @@ object StructuralCalculator {
                 mark = "F-S1",
                 category = ElementCategory.FOUNDATION,
                 desc = if (foundationType == FoundationType.MAT) "شبکه عرضی فونداسیون گسترده" else "خاموت / تنگ پی و شناژ",
-                diameterMm = if (foundationType == FoundationType.MAT) fBarD else 10,
+                diameterMm = if (foundationType == FoundationType.MAT) fBarD else params.foundationStirrupDiameterMm,
                 shape = if (foundationType == FoundationType.MAT) RebarShapeType.U_BAR else RebarShapeType.STIRRUP_135,
                 dimA = String.format(Locale.US, "%.2f m", foundDistLenM),
                 count = foundDistCount,
@@ -332,6 +336,121 @@ object StructuralCalculator {
                 spacingNote = "${slabType.rebarKgPerM2} kg/m²",
             )
         )
+
+        // 4b. Joist-Block / EPS Foam & Negative Support Reinforcement (تیرچه، بلوک/فوم و منفی اتکا)
+        var joistBlockSummary: JoistBlockSummary? = null
+        if (slabType == SlabType.JOIST_BLOCK) {
+            val dir = params.joistDirectionEnum()
+            val infillType = params.joistInfillTypeEnum()
+            val spacingCm = params.joistSpacingCm.coerceIn(45.0, 65.0)
+            val spacingM = spacingCm / 100.0
+            val blockHeightCm = params.blockHeightCm.coerceIn(15.0, 35.0)
+            val infillWidthCm = (spacingCm - 10.0).coerceAtLeast(35.0)
+            val infillWidthM = infillWidthCm / 100.0
+            val infillUnitLenCm = infillType.unitLengthCm
+            val infillUnitLenM = infillUnitLenCm / 100.0
+
+            val baysAlongSpan = if (dir == JoistDirection.SPAN_X) params.baysX.coerceAtLeast(1) else params.baysY.coerceAtLeast(1)
+            val baysPerp = if (dir == JoistDirection.SPAN_X) params.baysY.coerceAtLeast(1) else params.baysX.coerceAtLeast(1)
+            val totalSpanSideM = if (dir == JoistDirection.SPAN_X) params.planWidthM else params.planLengthM
+            val totalPerpSideM = if (dir == JoistDirection.SPAN_X) params.planLengthM else params.planWidthM
+
+            val avgSpanM = totalSpanSideM / baysAlongSpan
+            val clearSpanM = (avgSpanM - beamWM).coerceAtLeast(1.2)
+            // Standard joist bearing into support beam: 15 cm per side
+            val joistUnitLenM = round2(clearSpanM + 0.30)
+            val netPerpWidthM = (totalPerpSideM - (baysPerp + 1) * beamWM * 0.85).coerceAtLeast(1.0)
+            val joistRows = max(1, floor(netPerpWidthM / spacingM).toInt())
+            val joistsPerFloor = joistRows * baysAlongSpan
+            val totalJoists = joistsPerFloor * floors
+            val totalJoistLengthM = round2(totalJoists * joistUnitLenM)
+
+            // Infill count (blocks or 2m EPS foam panels) along clear spans between joists
+            val infillRunsPerSpan = max(1, joistRows)
+            val infillCountPerRun = ceil(clearSpanM / infillUnitLenM).toInt()
+            val rawInfillPerFloor = infillRunsPerSpan * baysAlongSpan * infillCountPerRun
+            val infillWasteFactor = if (infillType == JoistInfillType.EPS_FOAM) 1.03 else 1.05
+            val totalInfillWithWaste = ceil(rawInfillPerFloor * floors * infillWasteFactor).toInt()
+
+            val foamDensity = params.foamDensityKgPerM3.coerceIn(10, 35)
+            val singleFoamVolM3 = infillWidthM * infillUnitLenM * (blockHeightCm / 100.0)
+            val foamTotalVolM3 = if (infillType == JoistInfillType.EPS_FOAM) round2(totalInfillWithWaste * singleFoamVolM3) else 0.0
+            val foamSingleWeightKg = if (infillType == JoistInfillType.EPS_FOAM) round2(singleFoamVolM3 * foamDensity) else 0.0
+            val foamTotalWeightKg = if (infillType == JoistInfillType.EPS_FOAM) round2(foamTotalVolM3 * foamDensity) else 0.0
+
+            // Negative bending moment reinforcement (منفی اتکا) per joist support
+            val negD = params.negativeBarDiameterMm.coerceIn(10, 16)
+            val negBarsPerJoist = params.negativeBarsPerJoist.coerceIn(1, 2)
+            val interiorSupportsLines = max(0, baysAlongSpan - 1)
+            val exteriorSupportsLines = 2
+            val interiorNegCount = interiorSupportsLines * joistRows * negBarsPerJoist * floors
+            val exteriorNegCount = exteriorSupportsLines * joistRows * negBarsPerJoist * floors
+
+            // Interior: 0.25*L each side + beam width | Exterior: 0.20*L + beam/2 + 25cm 90° bend
+            val interiorNegLenM = round2((2.0 * 0.25 * avgSpanM) + beamWM)
+            val exteriorNegLenM = round2((0.20 * avgSpanM) + (beamWM * 0.5) + 0.25)
+
+            var negTotalWt = 0.0
+            if (interiorNegCount > 0) {
+                val itemInt = buildListoferItem(
+                    mark = "S-N1",
+                    category = ElementCategory.SLAB,
+                    desc = "آرماتور منفی اتکا — تکیه‌گاه میانی سقف تیرچه بلوک",
+                    diameterMm = negD,
+                    shape = RebarShapeType.STRAIGHT,
+                    dimA = String.format(Locale.US, "%.2f m", interiorNegLenM),
+                    count = interiorNegCount,
+                    unitLengthM = interiorNegLenM,
+                    spacingNote = "$negBarsPerJoist شاخه در هر تیرچه (0.25L طرفین)",
+                )
+                listofer.add(itemInt)
+                negTotalWt += itemInt.totalWeightKg
+            }
+            if (exteriorNegCount > 0) {
+                val itemExt = buildListoferItem(
+                    mark = "S-N2",
+                    category = ElementCategory.SLAB,
+                    desc = "آرماتور منفی اتکا — تکیه‌گاه کناری (با خم ۹۰ درجه)",
+                    diameterMm = negD,
+                    shape = RebarShapeType.L_HOOK,
+                    dimA = String.format(Locale.US, "%.2f m", exteriorNegLenM - 0.25),
+                    dimB = "0.25 m",
+                    hookLabel = "90°",
+                    count = exteriorNegCount,
+                    unitLengthM = exteriorNegLenM,
+                    spacingNote = "$negBarsPerJoist شاخه در هر تیرچه (لبه سقف)",
+                )
+                listofer.add(itemExt)
+                negTotalWt += itemExt.totalWeightKg
+            }
+
+            joistBlockSummary = JoistBlockSummary(
+                directionLabelFa = dir.titleFa,
+                joistUnitLengthM = joistUnitLenM,
+                joistCountPerFloor = joistsPerFloor,
+                totalJoistCount = totalJoists,
+                totalJoistLengthM = totalJoistLengthM,
+                joistSpacingCm = spacingCm,
+                infillType = infillType,
+                blockHeightCm = blockHeightCm,
+                infillWidthCm = infillWidthCm,
+                infillUnitLengthCm = infillUnitLenCm,
+                infillCountPerFloor = rawInfillPerFloor,
+                totalInfillCount = totalInfillWithWaste,
+                foamDensityKgPerM3 = foamDensity,
+                foamTotalVolumeM3 = foamTotalVolM3,
+                foamSingleWeightKg = foamSingleWeightKg,
+                foamTotalWeightKg = foamTotalWeightKg,
+                negativeBarDiameterMm = negD,
+                negativeBarsPerJoist = negBarsPerJoist,
+                interiorSupportCount = interiorNegCount,
+                exteriorSupportCount = exteriorNegCount,
+                interiorNegLengthM = interiorNegLenM,
+                exteriorNegLengthM = exteriorNegLenM,
+                totalNegativeCount = interiorNegCount + exteriorNegCount,
+                totalNegativeWeightKg = round2(negTotalWt),
+            )
+        }
 
         // Optional Shear Wall steel
         if (params.includeShearWall && params.shearWallLengthPerFloorM > 0.0) {
@@ -504,6 +623,7 @@ object StructuralCalculator {
             totalStockBars12m = totalStockBars12m,
             columnRebarKg = columnRebarKg,
             stirrupLayout = stirrupLayout,
+            joistBlockSummary = joistBlockSummary,
             concreteItems = concreteItems,
             totalConcreteM3 = totalStructuralConcreteM3,
             leanConcreteM3 = leanConcreteM3,
@@ -574,6 +694,17 @@ object StructuralCalculator {
         sb.appendLine("• طول ناحیه بحرانی (l₀): ${result.stirrupLayout.criticalLengthM} m با فاصله ${result.stirrupLayout.criticalSpacingCm} cm")
         sb.appendLine("• تعداد خاموت: پایین ${result.stirrupLayout.countBottomCritical} + میانی ${result.stirrupLayout.countMiddle} + بالا ${result.stirrupLayout.countTopCritical} + چشمه اتصال ${result.stirrupLayout.countJoint} = ${result.stirrupLayout.totalPerColumnPerFloor} عدد")
         sb.appendLine("• کل خاموت پروژه: ${result.stirrupLayout.totalAllColumnsAllFloors} عدد (طول برش: ${result.stirrupLayout.stirrupCutLengthM} m)")
+        result.joistBlockSummary?.let { jb ->
+            sb.appendLine("────────────────────────────────")
+            sb.appendLine("تیرچه، پرکننده سقف و منفی اتکا:")
+            sb.appendLine("• تیرچه: ${jb.totalJoistCount} عدد (${jb.joistCountPerFloor} در طبقه) | متراژ کل: ${jb.totalJoistLengthM} متر طول (هر عدد ${jb.joistUnitLengthM} m)")
+            if (jb.infillType == JoistInfillType.EPS_FOAM) {
+                sb.appendLine("• فوم (یونولیت سقفی): ${jb.totalInfillCount} ورق ۲ متری | دانسیته ${jb.foamDensityKgPerM3} kg/m³ | حجم ${jb.foamTotalVolumeM3} m³ | وزن کل ${jb.foamTotalWeightKg} kg")
+            } else {
+                sb.appendLine("• بلوک سقفی: ${jb.totalInfillCount} عدد (${jb.infillWidthCm.toInt()}×${jb.infillUnitLengthCm.toInt()}×${jb.blockHeightCm.toInt()} cm)")
+            }
+            sb.appendLine("• منفی اتکا (Ø${jb.negativeBarDiameterMm}): ${jb.totalNegativeCount} شاخه | وزن کل: ${jb.totalNegativeWeightKg} kg")
+        }
         sb.appendLine("────────────────────────────────")
         sb.appendLine("جدول لیستوفر:")
         sb.appendLine("Mark | Dia | Count | UnitLen(m) | TotalLen(m) | Weight(kg) | Bars12m")

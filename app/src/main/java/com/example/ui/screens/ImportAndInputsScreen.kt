@@ -65,6 +65,8 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.CadFileKind
 import com.example.data.model.FoundationType
+import com.example.data.model.JoistDirection
+import com.example.data.model.JoistInfillType
 import com.example.data.model.SlabType
 import com.example.data.model.StructuralParams
 import com.example.data.parser.CadPlanParser
@@ -597,7 +599,14 @@ fun ImportAndInputsScreen(
             item {
                 CollapsibleSectionCard(
                     title = "فونداسیون، بتن مگر و عیار سیمان",
-                    subtitle = "پی ${params.foundationTypeEnum().titleFa} • ارتفاع ${params.foundationHeightCm.toInt()} cm • عیار ${params.cementGradeKgPerM3}",
+                    subtitle = buildString {
+                        append("پی ${params.foundationTypeEnum().titleFa}")
+                        append(" • ارتفاع ${params.foundationHeightCm.toInt()} cm")
+                        if (params.foundationTypeEnum() != FoundationType.MAT) {
+                            append(" • خاموت Ø${params.foundationStirrupDiameterMm}")
+                        }
+                        append(" • عیار ${params.cementGradeKgPerM3}")
+                    },
                     icon = Icons.Filled.Foundation,
                     accentColor = MaterialTheme.colorScheme.tertiary,
                     expanded = expandFoundation,
@@ -657,6 +666,17 @@ fun ImportAndInputsScreen(
                         isMono = true,
                         onSelect = { d -> onUpdateParams { it.copy(foundationBarDiameterMm = d) } },
                     )
+                    if (params.foundationTypeEnum() != FoundationType.MAT) {
+                        ChoiceChipScroller(
+                            label = "قطر خاموت فونداسیون",
+                            options = listOf(8, 10, 12),
+                            selected = params.foundationStirrupDiameterMm,
+                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            optionLabel = { "Ø$it" },
+                            isMono = true,
+                            onSelect = { d -> onUpdateParams { it.copy(foundationStirrupDiameterMm = d) } },
+                        )
+                    }
                     ChoiceChipScroller(
                         label = "عیار سیمان بتن سازه‌ای (kg/m³)",
                         options = listOf(300, 350, 400),
@@ -684,7 +704,13 @@ fun ImportAndInputsScreen(
             item {
                 CollapsibleSectionCard(
                     title = "تیرها، سقف و دیوار برشی",
-                    subtitle = "سقف ${params.slabTypeEnum().titleFa} • تیر ${params.beamWidthCm.toInt()}×${params.beamDepthCm.toInt()} cm",
+                    subtitle = buildString {
+                        append("سقف ${params.slabTypeEnum().titleFa}")
+                        if (params.slabTypeEnum() == SlabType.JOIST_BLOCK) {
+                            append(" (${if (params.joistInfillTypeEnum() == JoistInfillType.EPS_FOAM) "فوم ${params.foamDensityKgPerM3}kg/m³" else "بلوک"})")
+                        }
+                        append(" • تیر ${params.beamWidthCm.toInt()}×${params.beamDepthCm.toInt()} cm")
+                    },
                     icon = Icons.Filled.Layers,
                     accentColor = MaterialTheme.colorScheme.primary,
                     expanded = expandBeamsSlab,
@@ -699,6 +725,70 @@ fun ImportAndInputsScreen(
                         optionLabel = { it.titleFa },
                         onSelect = { s -> onUpdateParams { it.copy(slabType = s.name) } },
                     )
+                    if (params.slabTypeEnum() == SlabType.JOIST_BLOCK) {
+                        ChoiceChipScroller(
+                            label = "نوع پرکننده سقف تیرچه",
+                            options = JoistInfillType.entries,
+                            selected = params.joistInfillTypeEnum(),
+                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            optionLabel = { it.titleFa },
+                            onSelect = { t -> onUpdateParams { it.copy(joistInfillType = t.name) } },
+                        )
+                        if (params.joistInfillTypeEnum() == JoistInfillType.EPS_FOAM) {
+                            ChoiceChipScroller(
+                                label = "دانسیته فوم / یونولیت (kg/m³)",
+                                options = listOf(12, 15, 20, 25),
+                                selected = params.foamDensityKgPerM3,
+                                accentColor = MaterialTheme.colorScheme.tertiary,
+                                optionLabel = { "$it kg/m³" },
+                                isMono = true,
+                                onSelect = { d -> onUpdateParams { it.copy(foamDensityKgPerM3 = d) } },
+                            )
+                        }
+                        ChoiceChipScroller(
+                            label = "جهت تیرچه‌ریزی",
+                            options = JoistDirection.entries,
+                            selected = params.joistDirectionEnum(),
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            optionLabel = { it.titleFa },
+                            onSelect = { d -> onUpdateParams { it.copy(joistDirection = d.name) } },
+                        )
+                        ChoiceChipScroller(
+                            label = "فاصله محور تا محور تیرچه‌ها (آکس به آکس)",
+                            options = listOf(50.0, 60.0),
+                            selected = params.joistSpacingCm,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            optionLabel = { "${it.toInt()} cm" },
+                            isMono = true,
+                            onSelect = { s -> onUpdateParams { it.copy(joistSpacingCm = s) } },
+                        )
+                        ChoiceChipScroller(
+                            label = "ارتفاع بلوک / ضخامت فوم",
+                            options = listOf(20.0, 25.0),
+                            selected = params.blockHeightCm,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            optionLabel = { "${it.toInt()} cm" },
+                            isMono = true,
+                            onSelect = { h -> onUpdateParams { it.copy(blockHeightCm = h) } },
+                        )
+                        ChoiceChipScroller(
+                            label = "قطر آرماتور منفی اتکا",
+                            options = listOf(10, 12, 14),
+                            selected = params.negativeBarDiameterMm,
+                            accentColor = MaterialTheme.colorScheme.secondary,
+                            optionLabel = { "Ø$it" },
+                            isMono = true,
+                            onSelect = { d -> onUpdateParams { it.copy(negativeBarDiameterMm = d) } },
+                        )
+                        ChoiceChipScroller(
+                            label = "تعداد میلگرد منفی اتکا روی هر تیرچه",
+                            options = listOf(1, 2),
+                            selected = params.negativeBarsPerJoist,
+                            accentColor = MaterialTheme.colorScheme.secondary,
+                            optionLabel = { "$it شاخه" },
+                            onSelect = { n -> onUpdateParams { it.copy(negativeBarsPerJoist = n) } },
+                        )
+                    }
                     DoubleStepperRow(
                         label = "ضخامت کل سقف (برای ارتفاع آزاد ستون)",
                         value = params.slabThicknessCm,
